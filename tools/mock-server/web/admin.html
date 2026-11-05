@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sahte Sunucu Yönetimi</title>
+<style>
+  :root { --ground:#11241C; --surface:#172E24; --raised:#1E3A2E; --text:#F1EEE4; --muted:#A9B8AE; --accent:#7FD19C; --warn:#F2A65A; --err:#F28B82; --line:#2c4a3b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--ground); color:var(--text); font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--ground); z-index:5; }
+  header h1 { font-size:1.1rem; margin:0; flex:1; }
+  .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.8rem; font-weight:600; background:var(--raised); color:var(--muted); }
+  .pill.ok { background:#234d37; color:var(--accent); } .pill.warn { background:#4d3a20; color:var(--warn); } .pill.bad { background:#4d2626; color:var(--err); }
+  .grid { display:grid; gap:16px; padding:16px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 520px), 1fr)); align-items:start; }
+  .card { background:var(--surface); border-radius:12px; padding:16px; min-width:0; }
+  .card.wide { grid-column:1 / -1; }
+  h2 { font-size:1rem; margin:0 0 12px; }
+  .muted { color:var(--muted); }
+  .kv { display:grid; grid-template-columns:max-content 1fr; gap:4px 14px; margin:0 0 12px; }
+  .kv dt { color:var(--muted); } .kv dd { margin:0; overflow-wrap:anywhere; }
+  button, input, select { font:inherit; color:var(--text); background:var(--ground); border:1px solid var(--line); border-radius:8px; min-height:40px; padding:0 12px; }
+  button { cursor:pointer; background:var(--raised); }
+  button.primary { background:var(--accent); color:#0c1a13; border:0; font-weight:700; }
+  button.danger { color:var(--err); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; font-size:.85rem; }
+  form.cfg { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; }
+  form.cfg label { display:flex; flex-direction:column; gap:4px; font-size:.85rem; color:var(--muted); }
+  .code { font-size:2rem; font-weight:800; letter-spacing:.15em; font-variant-numeric:tabular-nums; }
+  .in { color:var(--accent); font-weight:700; } .out { color:var(--warn); font-weight:700; }
+  #log { max-height:340px; overflow:auto; font:12px/1.5 ui-monospace,Consolas,monospace; }
+  #log div { padding:2px 0; border-bottom:1px solid #1c3429; overflow-wrap:anywhere; }
+  #log .dir-in { color:var(--accent); } #log .dir-out { color:#8fb7e8; } #log .dir-sys { color:var(--muted); }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:var(--raised); border:1px solid var(--line); padding:10px 16px; border-radius:10px; display:none; max-width:90vw; z-index:10; }
+  .check { display:flex; align-items:center; gap:8px; min-height:40px; }
+  .check input { min-height:0; width:18px; height:18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sahte sunucu yönetimi</h1>
+  <span id="conn" class="pill bad">Bağlantı yok</span>
+</header>
+
+<div class="grid">
+  <section class="card" id="deviceCard">
+    <h2>Cihaz</h2>
+    <div id="deviceInfo" class="muted">Henüz eşleşmiş cihaz yok.</div>
+    <div class="row">
+      <button id="btnReboot">Yeniden başlat</button>
+      <button id="btnIdentify">Cihazı bul</button>
+      <button id="btnUnpair" class="danger">Eşleşmeyi kaldır</button>
+    </div>
+    <h2>Ayarlar</h2>
+    <form class="cfg" id="cfgForm">
+      <label>Görünen ad<input name="displayName" maxlength="40"></label>
+      <label>Parlaklık (0-100)<input name="brightness" type="number" min="0" max="100"></label>
+      <label>Ses (0-100)<input name="volume" type="number" min="0" max="100"></label>
+      <label>Sonuç ekranı (sn)<input name="resultScreenSec" type="number" min="1" max="10"></label>
+      <label>QR yenileme (sn)<input name="periodSec" type="number" min="5" max="120"></label>
+      <label>Yönetici PIN (4-8 rakam)<input name="adminPin" inputmode="numeric" placeholder="değiştirmek için yazın" autocomplete="off"></label>
+      <label class="check"><input name="qrEnabled" type="checkbox"> QR ile giriş açık</label>
+      <div class="row" style="align-self:end"><button class="primary" type="submit">Kaydet</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Eşleştirme</h2>
+    <div class="row">
+      <input id="pairName" placeholder="Cihaz adı (Mağaza Girişi)" maxlength="40">
+      <button id="btnCode" class="primary">Kod üret</button>
+    </div>
+    <div id="codes" class="muted">Etkin kod yok.</div>
+    <p class="muted" style="margin-bottom:0">Kod 8 hanelidir, tek kullanımlıktır, 10 dakika geçerlidir. Cihazın kurulum ekranına sunucu olarak <b id="hostHint"></b> yazın.</p>
+  </section>
+
+  <section class="card wide">
+    <h2>Personeller</h2>
+    <div class="row">
+      <input id="staffName" placeholder="Ad soyad" maxlength="60">
+      <button id="btnAddStaff" class="primary">Ekle</button>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Ad soyad</th><th>Bugün</th><th>Kart UID</th><th>Durum</th><th>Kart işlemi</th></tr></thead>
+      <tbody id="staffBody"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Bugünkü hareketler</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Saat</th><th>Personel</th><th>Yön</th><th>Kaynak</th><th>Kuyruktan</th></tr></thead>
+      <tbody id="moveBody"></tbody>
+    </table></div>
+    <div id="unknownBox" style="display:none">
+      <h2 style="margin-top:16px">Zamansız okutmalar (hareket yazılmadı)</h2>
+      <div class="scroll"><table><thead><tr><th>Alındı</th><th>UID</th><th>Kart sahibi</th><th>scanId</th></tr></thead><tbody id="unknownBody"></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Hata deneme</h2>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="fDelay"> scanResult'ı geciktir</label>
+      <input id="fDelaySec" type="number" min="0" step="1" value="5" style="width:80px"> sn
+    </div>
+    <label class="check"><input type="checkbox" id="f401"> Sonraki bağlantıları 401 ile reddet</label>
+    <label class="check"><input type="checkbox" id="f4426"> Bağlanınca 4426 ile kapat</label>
+    <label class="check"><input type="checkbox" id="fDown"> Sunucu kapalı (WS ve eşleştirme 503)</label>
+    <div class="row" style="margin-top:8px"><button id="btnDrop" class="danger">Bağlantıyı kopar</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Son komutlar</h2>
+    <div id="cmds" class="muted">Komut gönderilmedi.</div>
+    <h2 style="margin-top:16px">Kart geçmişi</h2>
+    <div class="scroll"><table><thead><tr><th>UID</th><th>Personel</th><th>Başlangıç</th><th>Bitiş</th></tr></thead><tbody id="cardsBody"></tbody></table></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Mesaj günlüğü <span class="muted" id="logCount"></span></h2>
+    <div id="log"></div>
+  </section>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+(function () {
+  var snap = null, offset = 0, shownVersion = null, logCount = 0;
+  var LOG_MAX = 500;
+  function $(id) { return document.getElementById(id); }
+  function h(tag, attrs, children) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (attrs[k] == null) return;
+      if (k === 'text') e.textContent = attrs[k];
+      else if (k === 'class') e.className = attrs[k];
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]);
+      else e.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function toast(msg) {
+    var t = $('toast'); t.textContent = msg; t.style.display = 'block';
+    clearTimeout(toast.t); toast.t = setTimeout(function () { t.style.display = 'none'; }, 3500);
+  }
+  function api(path, method, body) {
+    return fetch('/admin/api' + path, {
+      method: method || 'GET', headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) toast(j.error || ('Hata ' + r.status));
+        return j;
+      });
+    });
+  }
+  function fmtTime(ms) { return new Date(ms).toLocaleTimeString('tr-TR'); }
+  function fmtIso(s) { return s ? new Date(s).toLocaleString('tr-TR') : '-'; }
+  function nowMs() { return Date.now() + offset; }
+
+  $('hostHint').textContent = location.hostname + ':' + (location.port || '80');
+
+  // ---- render ----
+  function render() {
+    if (!snap) return;
+    renderDevice(); renderCodes(); renderStaff(); renderMoves(); renderFaults(); renderCommands(); renderCards();
+  }
+
+  function renderDevice() {
+    var d = snap.device, box = $('deviceInfo');
+    box.textContent = '';
+    var online = d && d.online;
+    ['btnReboot', 'btnIdentify'].forEach(function (id) { $(id).disabled = !online; });
+    $('btnUnpair').disabled = !d || !d.paired;
+    if (!d) { box.textContent = 'Henüz eşleşmiş cihaz yok.'; box.className = 'muted'; return; }
+    box.className = '';
+    var rep = d.lastReport, hello = d.lastHello;
+    var st = d.state;
+    var dl = h('dl', { class: 'kv' });
+    function add(k, v) { dl.appendChild(h('dt', { text: k })); dl.appendChild(h('dd', {}, [v])); }
+    add('Durum', h('span', { class: 'pill ' + (online ? 'ok' : (d.paired ? 'warn' : 'bad')), text: online ? 'Çevrimiçi' : (d.paired ? 'Çevrimdışı' : 'Eşleşme kaldırıldı') }));
+    add('Cihaz kimliği', d.deviceId + ' · ' + d.deviceName);
+    add('MAC', d.mac);
+    add('Uzak IP', d.ip || '-');
+    add('Son görülme', fmtIso(d.lastSeen));
+    add('Durum sürümü / mod', 'v' + st.version + ' · ' + (st.mode === 'enroll' ? 'kart tanımlama' : 'normal'));
+    if (hello) add('Son hello', fmtIso(hello.receivedAt) + ' · fw ' + hello.fw + ' · kuyruk ' + hello.queueLength + ' · saat ' + (hello.timeSynced ? 'senkron' : 'senkron değil'));
+    if (rep) add('Son rapor', fmtIso(rep.receivedAt) + ' · RSSI ' + rep.rssi + ' · kuyruk ' + rep.queueLength + ' · fw ' + rep.fw + ' · çalışma ' + rep.uptimeSec + ' sn' + (rep.nfcOk === false ? ' · NFC HATALI' : ''));
+    box.appendChild(dl);
+    var f = $('cfgForm');
+    if (shownVersion !== st.version && !f.contains(document.activeElement)) {
+      shownVersion = st.version;
+      f.displayName.value = st.config.displayName;
+      f.brightness.value = st.config.brightness;
+      f.volume.value = st.config.volume;
+      f.resultScreenSec.value = st.config.resultScreenSec;
+      f.periodSec.value = st.config.qr.periodSec;
+      f.qrEnabled.checked = st.config.qr.enabled;
+      f.adminPin.value = '';
+    }
+  }
+
+  function renderCodes() {
+    var box = $('codes'); box.textContent = '';
+    if (!snap.pairCodes.length) { box.textContent = 'Etkin kod yok.'; box.className = 'muted'; return; }
+    box.className = '';
+    snap.pairCodes.forEach(function (c) {
+      box.appendChild(h('div', { class: 'row' }, [
+        h('span', { class: 'code', text: c.code }),
+        h('span', { class: 'muted', text: c.deviceName }),
+        h('span', { class: 'pill', 'data-expires': c.expiresMs, text: '' })
+      ]));
+    });
+    tickCountdowns();
+  }
+
+  var STATUS = { inside: ['İçeride', 'ok'], out: ['Çıktı', 'warn'], absent: ['Gelmedi', ''] };
+  function renderStaff() {
+    var body = $('staffBody'); body.textContent = '';
+    var online = snap.device && snap.device.online;
+    snap.staff.forEach(function (s) {
+      var enrolling = snap.enrollStaffId === s.id && snap.device && snap.device.state.mode === 'enroll';
+      var st = STATUS[s.status];
+      var actions = [];
+      if (enrolling) {
+        actions.push(h('span', { class: 'pill warn', 'data-expires': snap.enrollExpiresMs, text: '' }));
+        actions.push(h('button', { text: 'İptal', onclick: function () { api('/enroll/cancel', 'POST', {}); } }));
+      } else {
+        actions.push(h('button', {
+          text: s.card ? 'Kartı değiştir' : 'Kart ekle',
+          disabled: (!online || !s.active) ? 'disabled' : null,
+          onclick: function () { api('/staff/' + s.id + '/enroll', 'POST', {}); }
+        }));
+      }
+      var tr = h('tr', {}, [
+        h('td', { text: s.name + (s.active ? '' : ' (pasif)') }),
+        h('td', {}, [h('span', { class: 'pill ' + st[1], text: st[0] })]),
+        h('td', { text: s.card || '-' }),
+        h('td', {}, [h('button', { text: s.active ? 'Pasif yap' : 'Aktif yap', onclick: function () { api('/staff/' + s.id + '/active', 'POST', { active: !s.active }); } })]),
+        h('td', {}, [h('div', { class: 'row', style: 'margin:0' }, actions)])
+      ]);
+      body.appendChild(tr);
+    });
+    if (!snap.staff.length) body.appendChild(h('tr', {}, [h('td', { colspan: '5', class: 'muted', text: 'Henüz personel yok.' })]));
+    tickCountdowns();
+  }
+
+  function renderMoves() {
+    var body = $('moveBody'); body.textContent = '';
+    snap.movementsToday.forEach(function (m) {
+      body.appendChild(h('tr', {}, [
+        h('td', { text: fmtTime(m.ts) }),
+        h('td', { text: m.staffName }),
+        h('td', {}, [h('span', { class: m.direction, text: m.direction === 'in' ? 'GİRİŞ' : 'ÇIKIŞ' })]),
+        h('td', { text: m.source === 'qr' ? 'QR' : 'Kart' }),
+        h('td', { text: m.queued ? 'evet' : '-' })
+      ]));
+    });
+    if (!snap.movementsToday.length) body.appendChild(h('tr', {}, [h('td', { colspan: '5', class: 'muted', text: 'Bugün hareket yok.' })]));
+    var ub = $('unknownBody'); ub.textContent = '';
+    $('unknownBox').style.display = snap.timeUnknown.length ? 'block' : 'none';
+    snap.timeUnknown.forEach(function (u) {
+      ub.appendChild(h('tr', {}, [h('td', { text: fmtIso(u.receivedAt) }), h('td', { text: u.uid }), h('td', { text: u.staffName || 'tanımsız' }), h('td', { text: u.scanId })]));
+    });
+  }
+
+  function renderFaults() {
+    var f = snap.faults;
+    if (document.activeElement !== $('fDelaySec')) $('fDelaySec').value = f.delaySec;
+    $('fDelay').checked = f.delayScanResult; $('f401').checked = f.reject401;
+    $('f4426').checked = f.close4426; $('fDown').checked = f.serverDown;
+    $('btnDrop').disabled = !(snap.device && snap.device.online);
+  }
+
+  function renderCommands() {
+    var box = $('cmds'); box.textContent = '';
+    if (!snap.commands.length) { box.textContent = 'Komut gönderilmedi.'; box.className = 'muted'; return; }
+    box.className = '';
+    snap.commands.forEach(function (c) {
+      var res = c.ok === null ? 'bekliyor' : (c.ok ? 'tamam' : 'hata');
+      box.appendChild(h('div', { text: c.commandId + ' · ' + c.name + ' · ' + res }));
+    });
+  }
+
+  function renderCards() {
+    var b = $('cardsBody'); b.textContent = '';
+    snap.cardHistory.forEach(function (c) {
+      b.appendChild(h('tr', {}, [h('td', { text: c.uid }), h('td', { text: c.staffName }), h('td', { text: fmtIso(c.from) }), h('td', { text: c.to ? fmtIso(c.to) : 'devam ediyor' })]));
+    });
+  }
+
+  function tickCountdowns() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-expires]'), function (el) {
+      var left = Math.max(0, Math.round((Number(el.getAttribute('data-expires')) - nowMs()) / 1000));
+      el.textContent = left >= 60 ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : left + ' sn';
+    });
+  }
+  setInterval(tickCountdowns, 500);
+
+  // ---- log ----
+  function addLog(e, top) {
+    var cls = 'dir-' + e.dir;
+    var arrow = e.dir === 'in' ? 'cihaz → sunucu' : (e.dir === 'out' ? 'sunucu → cihaz' : 'olay');
+    var row = h('div', { class: cls, text: fmtTime(e.ts) + ' · ' + arrow + ' · ' + e.t + (e.dir === 'sys' ? ' · ' + e.text : ' · ' + e.text) });
+    var log = $('log');
+    log.insertBefore(row, log.firstChild);
+    while (log.childNodes.length > LOG_MAX) log.removeChild(log.lastChild);
+    $('logCount').textContent = '(son ' + log.childNodes.length + ')';
+  }
+
+  // ---- actions ----
+  $('btnCode').addEventListener('click', function () { api('/pair-code', 'POST', { deviceName: $('pairName').value }); });
+  $('btnReboot').addEventListener('click', function () { api('/command', 'POST', { name: 'reboot' }); });
+  $('btnIdentify').addEventListener('click', function () { api('/command', 'POST', { name: 'identify' }); });
+  $('btnUnpair').addEventListener('click', function () {
+    if (confirm('Cihazın eşleşmesi kaldırılsın mı?')) api('/unpair', 'POST', {});
+  });
+  $('btnAddStaff').addEventListener('click', function () {
+    var n = $('staffName').value;
+    api('/staff', 'POST', { name: n }).then(function (r) { if (r.id) $('staffName').value = ''; });
+  });
+  $('staffName').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('btnAddStaff').click(); });
+  $('btnDrop').addEventListener('click', function () { api('/faults/drop', 'POST', {}); });
+  $('cfgForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var f = e.target;
+    var patch = {
+      displayName: f.displayName.value, brightness: Number(f.brightness.value), volume: Number(f.volume.value),
+      resultScreenSec: Number(f.resultScreenSec.value),
+      qr: { enabled: f.qrEnabled.checked, periodSec: Number(f.periodSec.value) }
+    };
+    if (f.adminPin.value) patch.adminPin = f.adminPin.value;
+    api('/config', 'POST', patch).then(function (r) { if (r.ok) { shownVersion = null; toast('Ayarlar kaydedildi (v' + r.version + ')'); } });
+  });
+  function faultSend() {
+    api('/faults', 'POST', {
+      delayScanResult: $('fDelay').checked, delaySec: Number($('fDelaySec').value) || 0,
+      reject401: $('f401').checked, close4426: $('f4426').checked, serverDown: $('fDown').checked
+    });
+  }
+  ['fDelay', 'fDelaySec', 'f401', 'f4426', 'fDown'].forEach(function (id) { $(id).addEventListener('change', faultSend); });
+
+  // ---- live channel ----
+  function connect() {
+    var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/admin/ws');
+    ws.onopen = function () { $('conn').textContent = 'Canlı'; $('conn').className = 'pill ok'; };
+    ws.onclose = function () {
+      $('conn').textContent = 'Bağlantı yok'; $('conn').className = 'pill bad';
+      setTimeout(connect, 2000);
+    };
+    ws.onmessage = function (ev) {
+      var m = JSON.parse(ev.data);
+      if (m.t === 'snapshot') { snap = m.d; offset = snap.now - Date.now(); render(); }
+      else if (m.t === 'logs') { $('log').textContent = ''; m.d.forEach(function (e) { addLog(e); }); }
+      else if (m.t === 'log') addLog(m.d);
+    };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

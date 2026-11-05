@@ -10,6 +10,9 @@ Gerekçeler: `docs/PRD.md` §6.
 ## 0. Genel kurallar
 
 - Taşıma: yalnız TLS. Cihaz sunucu sertifikasını sertifika paketiyle **doğrular**; doğrulamasız mod yasak.
+  **Geliştirme istisnası (karar 2026-11-05):** yalnız geliştirme derlemesi (`DEV_ALLOW_PLAINTEXT_LAN`) özel ağ
+  adreslerine (10/8, 172.16/12, 192.168/16) `http://` / `ws://` ile bağlanabilir — sahte sunucu için. Sürüm
+  derlemesinde bu kod yoktur.
 - JSON: UTF-8, alan adları `camelCase`. Zamanlar ISO 8601; sunucu `Z` (UTC), cihaz `+03:00` ile gönderir.
 - Kart UID: büyük harf hex, ayraçsız (`04A1B2C3D4E5F6`); 4, 7 ya da 10 bayt.
 - `deviceId`: sunucunun verdiği kısa kimlik, `[A-Z0-9]{4,12}` (QR'a girdiği için kısa).
@@ -129,6 +132,7 @@ Kart tanımlama modunda:
 "enroll": { "sessionId": "en_9f3a", "staffName": "Ahmet Yılmaz", "expiresAt": "2026-11-05T06:01:03Z" }
 ```
 
+- `adminPin.hash` = SHA-256( salt'ın çözülmüş baytları ‖ PIN'in ASCII rakamları ), base64url.
 - Tanımlama penceresi 60 sn. Süre dolunca, iptal edilince ya da kart atanınca sunucu `mode: "normal"` ile yeni durum gönderir.
 - Cihazdaki İptal düğmesi: `{ "t": "enrollCancel", "d": { "sessionId": "en_9f3a" } }`.
 
@@ -228,6 +232,7 @@ Cihaz kaydeder, bağlantıyı kesmez.
 
 - `window = floor(unixSaniye / periodSec)` (varsayılan `periodSec = 20`).
 - `sig = base64url( HMAC-SHA256( qrSecret, ASCII("<deviceId>.<window>") ) )` → ilk **16 karakter** (96 bit).
+- HMAC anahtarı `qrSecret`'in base64url **çözülmüş** 32 baytıdır (metin hali değil).
 - Cihaz bunu internetsiz, kendi saatiyle hesaplar. Saat alınmadıysa QR **gösterilmez**.
 
 ## 4. Sunucu tarafı yükümlülükler (panel uygular, cihaz bunlara güvenir)
@@ -236,7 +241,8 @@ Cihaz kaydeder, bağlantıyı kesmez.
   bir kez kullanır (aynı QR'ı farklı personeller kullanabilir).
 - **Aynı ağ kuralı:** telefonun isteğindeki dış IP = cihazın **şu anki** WebSocket bağlantısının dış IP'si.
   Cihaz bağlı değilse QR girişi reddedilir. IPv6/IPv4 farkı yüzünden QR giriş isteği **yalnız A kaydı (IPv4) olan
-  bir alt alan adına** gitmeli (ayrıntısı panelde).
+  bir alt alan adına** gitmeli (ayrıntısı panelde). Sahte sunucu yerel ağda çalıştığı için iki IP de özel adresse
+  "aynı /24 alt ağ" kontrolü yapar; panelde kural değişmez.
 - **Kimlik:** telefondan gelen istekte personel kimliği oturumdan çıkarılır, istekten alınmaz.
 - Başarılı QR girişi cihaza `checkin` olarak iletilir.
 - Kayıt kuralları: hareket personele bağlı; gün = Europe/Istanbul; sıra ile giriş/çıkış; 60 sn çift okuma;

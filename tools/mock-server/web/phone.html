@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telefonla Giriş</title>
+<style>
+  :root { --ground:#11241C; --surface:#172E24; --text:#F1EEE4; --muted:#A9B8AE; --accent:#7FD19C; --in:#7FD19C; --out:#F2A65A; --err:#F28B82; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--ground); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; display:flex; align-items:center; justify-content:center; padding:16px; }
+  main { width:100%; max-width:420px; background:var(--surface); border-radius:16px; padding:24px 20px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  p { color:var(--muted); line-height:1.45; margin:0 0 16px; }
+  label { display:block; font-size:.9rem; color:var(--muted); margin-bottom:6px; }
+  select, button { width:100%; font:inherit; min-height:52px; border-radius:10px; border:1px solid #2c4a3b; background:var(--ground); color:var(--text); padding:0 12px; }
+  button { margin-top:16px; background:var(--accent); color:#0c1a13; font-weight:700; border:0; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  .note { font-size:.8rem; margin-top:18px; margin-bottom:0; }
+  #result { display:none; text-align:center; }
+  #big { font-size:3.4rem; font-weight:800; margin:8px 0; letter-spacing:.02em; }
+  #big.in { color:var(--in); } #big.out { color:var(--out); }
+  #err { color:var(--err); margin-top:14px; display:none; font-weight:600; line-height:1.4; }
+</style>
+</head>
+<body>
+<main>
+  <section id="form">
+    <h1>Telefonla giriş</h1>
+    <p>Adınızı seçip kaydedin. Bu sayfa test amaçlıdır: gerçek panelde kimliğiniz oturumdan gelir.</p>
+    <label for="staff">Personel</label>
+    <select id="staff"></select>
+    <button id="go" type="button">Kaydet</button>
+    <div id="err" role="alert"></div>
+    <p class="note">QR kodu bu sayfaya yalnız bir kez ve kısa süre içinde geçerlidir.</p>
+  </section>
+  <section id="result" aria-live="polite">
+    <p id="who"></p>
+    <div id="big"></div>
+    <p id="when"></p>
+    <p id="dup"></p>
+  </section>
+</main>
+<script>
+(function () {
+  var base = location.pathname.replace(/\/$/, '');
+  var sel = document.getElementById('staff');
+  var go = document.getElementById('go');
+  var err = document.getElementById('err');
+
+  function showError(msg) { err.textContent = msg; err.style.display = 'block'; }
+
+  fetch(base + '/staff').then(function (r) { return r.json(); }).then(function (j) {
+    var saved = null;
+    try { saved = localStorage.getItem('mockStaffId'); } catch (e) {}
+    if (!j.staff.length) { showError('Kayıtlı personel yok. Yönetim sayfasından personel ekleyin.'); go.disabled = true; }
+    j.staff.forEach(function (s) {
+      var o = document.createElement('option');
+      o.value = s.id; o.textContent = s.name;
+      if (s.id === saved) o.selected = true;
+      sel.appendChild(o);
+    });
+  }).catch(function () { showError('Sunucuya ulaşılamadı.'); });
+
+  go.addEventListener('click', function () {
+    err.style.display = 'none';
+    go.disabled = true;
+    try { localStorage.setItem('mockStaffId', sel.value); } catch (e) {}
+    fetch(base + '/checkin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ staffId: sel.value })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) { showError(j.message || 'İşlem başarısız.'); go.disabled = false; return; }
+      document.getElementById('form').style.display = 'none';
+      document.getElementById('result').style.display = 'block';
+      document.getElementById('who').textContent = j.staffName;
+      var big = document.getElementById('big');
+      big.textContent = j.direction === 'in' ? 'GİRİŞ' : 'ÇIKIŞ';
+      big.className = j.direction;
+      document.getElementById('when').textContent = new Date(j.at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      document.getElementById('dup').textContent = j.duplicate ? 'Az önce zaten kayıt yapılmıştı; yeni kayıt açılmadı.' : '';
+    }).catch(function () { showError('Sunucuya ulaşılamadı.'); go.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>

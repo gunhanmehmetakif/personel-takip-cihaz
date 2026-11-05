@@ -1,0 +1,4 @@
+node_modules/
+data.json
+data.json.tmp
+sim-device.json

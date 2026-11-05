@@ -181,7 +181,7 @@ sunucuya **göndermez**, kuyruğa yazmaz; ekranda "Bu kart kullanılamaz" göste
 
 | | İçerik |
 |---|---|
-| C0 | Sözleşme v0 + sahte sunucu (`tools/mock-server`) |
+| C0 | Sözleşme v0 + sahte sunucu (`tools/mock-server`) — **bitti** (57 test) |
 | C1 | Donanım bring-up: ekran, dokunmatik, PN532, RTC, ses (**büyük ölçüde bitti**, `pn532_test`) + kuyruk güç kesintisi testi + WebSocket istemci denemesi |
 | C2 | Kurulum sihirbazı + kalıcı ayarlar |
 | C3 | Kart okutma, sonuç ekranları, çevrimdışı kuyruk |
