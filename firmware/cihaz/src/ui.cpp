@@ -308,6 +308,7 @@ void ui_show_result(const ResultView &v, uint32_t ms)
   const char *title = "";
   char sub1[96] = "";
   const char *sub2 = v.time;
+  // Title fonts carry only these letters; see fonts/build_fonts.ps1 ($resultWord, $titles).
   switch (v.kind)
   {
   case RES_IN: bg = C_IN; title = "GİRİŞ"; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
