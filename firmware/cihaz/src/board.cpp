@@ -139,3 +139,10 @@ BoardStats board_take_stats()
   s_stats = BoardStats{};
   return s;
 }
+
+void board_set_brightness(uint8_t percent)
+{
+  if (percent < 10) percent = 10;
+  if (percent > 100) percent = 100;
+  analogWrite(GFX_BL, percent * 255 / 100);
+}

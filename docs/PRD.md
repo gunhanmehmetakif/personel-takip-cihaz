@@ -213,7 +213,9 @@ testi olur.
 | 2026-11-05 | Bağlantı: tek kalıcı WebSocket (443); eşleştirme ve güncelleme indirme HTTPS |
 | 2026-11-05 | İki proje ayrı; aralarındaki tek bağ bu repodaki sözleşme |
 | 2026-11-05 | Ses MAX98357A ile (P1 5V, IO9/IO14/IO16); kart hoparlör soketi arızalı |
-| 2026-11-05 | DS3231 + CR2032 kullanılır, modülün şarj direnci sökülür |
+| 2026-11-05 | DS3231 + CR2032 kullanılır, modülün şarj direnci sökülür (2026-11-06: saat kaynağı olarak kapatıldı, aşağıya bakın) |
 | 2026-11-05 | Her şey P4 üzerinden (P5 soketi farklı); I2C zinciri P4 → DS3231 → PN532 |
 | 2026-11-05 | micro SD kullanılmaz; ayar NVS, kuyruk ham flash halkası (LittleFS yavaş kaldı; 30/30 kesinti testi geçti) |
 | 2026-11-05 | Rastgele UID'li kartlar (ilk bayt 0x08) cihazda reddedilir, sunucuya gitmez |
+| 2026-11-06 | Çalışma düzeni: kullanıcı + ana oturum üst akıl; araştırma ve iş Sonnet agent'larında (arastirmaci, web-arastirmaci, gelistirici), her agent tek konu. Doküman/agent bilgisi iddia sayılır, dış bilgiye dayanan karardan önce web araştırması; kayıt docs/BULGULAR.md |
+| 2026-11-06 | DS3231 saat kaynağı olarak kullanılmaz (`USE_RTC=0`, sürücü kodda kalır): eldeki modül %3,2 hızlı ve kararsız (BULGULAR B11/B12, bağımsız testle). Saat NTP ya da sunucudan (`welcome`); saat bilinmeden yapılan okutma açılış no + açılıştan beri geçen süreyle saklanır, saat aynı açılışta gelince hesaplanır. Saat alınmadan elektrik kesilirse o kayıtlar `timeUnknown` gider, yönetici düzeltir. Sağlam modül bulunursa yalnız bu senaryo için yeniden açılabilir |

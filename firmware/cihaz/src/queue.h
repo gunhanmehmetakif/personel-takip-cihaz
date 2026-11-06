@@ -20,7 +20,7 @@ struct __attribute__((packed)) QueueRecord
   uint8_t flags;
   uint32_t bootId;
   uint32_t seq;
-  uint32_t unixTime; // 0 = unknown
+  uint32_t unixTime; // UTC seconds since 1970, 0 = unknown
   uint32_t uptimeMs;
   uint8_t uid[QUEUE_UID_MAX];
   uint16_t crc16; // CRC-16/CCITT over bytes 1..29
@@ -64,6 +64,9 @@ QueueRecovery queue_recover();
 
 // Fills tag/ackMark/crc and writes one slot. Q_OK only after the write succeeded.
 QueueResult queue_append(QueueRecord &rec);
+
+// Copies the oldest unacked record without touching flash state. False when there is none.
+bool queue_peek(QueueRecord &out);
 
 // Acks up to n oldest unacked records, strictly in order. Returns the number acked or -1 on I/O error.
 // maxRecUs (optional) receives the slowest single-record ack in microseconds.

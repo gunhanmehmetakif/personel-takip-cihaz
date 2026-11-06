@@ -1,45 +1,123 @@
 # DURUM — Personel Takip Cihazı
 
-Son güncelleme: 2026-11-05
+Son güncelleme: 2026-11-06
 
-## Şu an
+Kararlar ve gerekçeleri: `docs/PRD.md` (§8 karar kaydı). Cihaz ↔ sunucu sözleşmesi: `docs/cihaz-api-sozlesmesi.md` (v0).
+İddialar ve doğrulama durumu: `docs/BULGULAR.md` (aşağıdaki tahminler orada "doğrulanmadı" olarak kayıtlı).
+Çalışma düzeni (2026-11-06 kullanıcı kararı): `proje-yonetimi` skill'i. Araştırma ve iş Sonnet agent'larında, her agent
+tek konuya bakar; dış bilgiye dayanan kararlardan önce web araştırması yapılır.
+Panel tarafı ayrı proje: `C:\Users\MehmetAkif\projeler\kodbox_entegre` (genel PRD: `docs/personel-takip-prd.md`,
+ayrıntılı planı orada yapılacak). Ekran tasarımları (18 ekran): https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
 
-Planlama tamam. Kararlar `docs/PRD.md` §8, sözleşme taslağı `docs/cihaz-api-sozlesmesi.md` (v0).
-Panel tarafı için genel PRD: `C:\Users\MehmetAkif\projeler\kodbox_entegre\docs\personel-takip-prd.md`
-(panel ayrıntılı planı o projede yapılacak).
+## Fazlar
 
-- Ekran taslakları hazır (16 ekran): https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
-- Donanım kuruldu ve `C:\Users\MehmetAkif\claude\pn532_test` ile doğrulandı: kart okuma, EEPROM, RTC, ses.
-  Bağlantı şeması PRD §4. Kart USB'ye güç gelince kendiliğinden açılıyor.
-- Çevrimdışı kuyruk kararı verildi: ham flash halkası, 30/30 USB kesintisi testini geçti (PRD §6.4).
-  Test yazılımı `firmware/tests/kuyruk-guc-testi` (kartta şu an bu yüklü; `pn532_test` yeniden yüklenebilir).
+| Faz | Durum |
+|---|---|
+| Planlama, PRD, sözleşme v0, ekran tasarımları | Bitti |
+| Donanım kurulumu (`C:\Users\MehmetAkif\claude\pn532_test` ile) | Bitti — kablolama PRD §4 |
+| Çevrimdışı kuyruk: ham flash halkası + güç kesintisi testi (30/30) | Bitti — `firmware/tests/kuyruk-guc-testi` |
+| C0 sahte sunucu `tools/mock-server` (57 sözleşme testi) | Bitti |
+| C1 Adım A: yeni temel (Arduino 3.3.12 + LVGL 9.5), sürücüler, Türkçe fontlar | Bitti, kartta doğrulandı |
+| C1 Adım B: ağ, eşleşme, WebSocket oturumu, okutma akışı | **Büyük ölçüde bitti, commit edilmedi** (aşağıda) |
+| C2 kurulum sihirbazı (ekrandan WiFi + eşleştirme) | Başlamadı |
+| C3 sonuç ekranlarının tasarıma göre son hali | Başlamadı (Adım B'de basit sürümü var) |
+| C4 QR, C5 yönetim menüsü + uzaktan güncelleme, C6 sözleşme v1 → panel | Başlamadı |
 
-- C0 bitti: sahte sunucu `tools/mock-server` (Node.js 22 + `ws`). `npm start` → `http://<PC-IP>:8080/yonetim`;
-  `npm run sim` sahte cihaz; `npm test` 57 sözleşme testi geçiyor. Kullanım: `tools/mock-server/README.md`.
+Commit'ler: `930e53f` (plan + kuyruk testi), `abf8c54` (C0), `d57fe1b` (C1 Adım A).
 
-- C1 Adım A bitti (2026-11-06): `firmware/cihaz` Arduino 3.3.12 + LVGL 9.5 + Arduino_GFX 1.6.9 üzerinde; ekran,
-  dokunmatik (kendi GT911 sürücüsü), PN532, DS3231, MAX98357A (IDF 5 i2s_std), kuyruk, 13 Barlow fontu (Türkçe)
-  kartta doğrulandı. Flash %45 (821 KB / 1.835 KB). Kuyruk yazma 0,23 ms, PN532 0 hata.
-  Kartta şu an bu demo yüklü; kuyrukta güç testinden kalan ~1.600 kayıt var (gerçek kullanımdan önce silinecek).
+## Yarım kalan iş: C1 Adım B (`firmware/cihaz`, commit edilmedi)
 
-## Sıradaki işler
+Kod: `net` (çekirdek 0'da WiFi/SNTP/eşleşme/WebSocket görevi), `session` (protokol, önce-yaz okutma akışı, kuyruk
+boşaltma, komutlar, report), `ui` (durum çubuğu, saat, sonuç ekranları, tanımlama ekranı), `cli` (seri komutlar),
+`settings` (NVS `cfg`), `timekeeper` (NTP / sunucu saati; DS3231 `USE_RTC=0` ile kapalı), `url` (düz metin kuralı),
+`version.h` (0.2.0). Ayrıca `firmware/tests/ds3231-testi` (bağımsız RTC hız testi, RTClib 2.1.4).
+`platformio.ini`: `dev` (yerel ağda şifresiz izinli, `DEV_ALLOW_PLAINTEXT_LAN`) ve `release` (yalnız TLS) ortamları.
+Kütüphane: `links2004/WebSockets@2.7.3`. Flash %91,4 (1.677 KB / 1.835 KB), statik RAM 78 KB.
 
-1. **C1 Adım B — ağ:** `arduinoWebSockets` ile sahte sunucuya bağlanma (eşleştirme, hello/welcome, scan/scanResult,
-   ping, yeniden bağlanma, kapatma kodları), WiFi bilgisi seri porttan NVS'e; wss + sertifika paketi denemesi.
+**Kartta sahte sunucuyla doğrulanan (2026-11-06, kullanıcı test etti):** eşleşme, bağlanma + hello/welcome, NTP ve
+DS3231'e yazma, kart tanımlama (atandı / başkasının kartı çakışması / tanımsız kart), GİRİŞ / ÇIKIŞ, çevrimdışıyken
+"KAYDEDİLDİ" + bağlanınca kuyruğun sırayla boşalması, telefon (rastgele UID) reddi, "Cihazı bul" ekranı.
+
+**2026-11-06 (ikinci oturum), kartta doğrulanan:** "Cihazı bul" 5 bip (ses sorunu hoparlör bağlantısıydı); DS3231
+kapatıldı (`USE_RTC=0`, modül %3,2 hızlı, BULGULAR B11/B12; bağımsız test `firmware/tests/ds3231-testi`); saatsiz
+okutma açılış süresinden doğru hesaplanıyor, saat bilinirken çevrimdışı okutma doğru, saat alınmadan yeniden açılışta
+`timeUnknown` → `rejected` (B14).
+
+**Henüz denenmeyen:** `wsstest` ile wss + sertifika paketi (ve kötü sertifikada temiz hata), "Eşleşmeyi kaldır",
+"Yeniden başlat", 401 ile reddetme, uzun süreli kararlılık (bellek sızıntısı).
+
+**Test düzeni (bu bilgisayarda):**
+- Cihaz bilgisayarın paylaştığı WiFi'de (Windows mobil erişim noktası): cihaz `192.168.137.x`, bilgisayar
+  `192.168.137.1`. Cihazdaki sunucu adresi `http://192.168.137.1:8080`. Cihaz ana ağa bağlanamıyor (kullanıcı bildirdi).
+- Sahte sunucu: `tools/mock-server` içinde `npm start`, yönetim sayfası `http://localhost:8080/yonetim`.
+  Eşleştirme kodu: sayfadan "Kod üret" ya da `POST /admin/api/pair-code`; cihaza seri porttan `pair <kod>`.
+- WiFi şifresi seri porttan girilir (C2'ye kadar). Şifreyi kullanıcı kendisi girer; gizli girişli küçük Python
+  betiği kullanıldı (oturum geçici klasöründeydi, gerekirse yeniden yazılır: `wifi <ssid>` gönder, cihaz şifreyi
+  sonraki satırda bekler). Diğer seri komutlar: `server <url>`, `pair`, `unpair`, `status`, `wsstest <wss url>`,
+  `a` (kuyruğu tümüyle onayla).
+- Seri port açılırken DTR/RTS cihazı yeniden başlatır; okuma betiklerinde `dtr=False, rts=False` kullan.
+- Sahte sunucu verisi (cihaz bununla eşleşik): `C:\Users\MEHMET~2\AppData\Local\Temp\claude\63071d244973b159\dfe96c8e-93a1-41cf-a06f-dea8d17c6f7e\scratchpad\mock-data-cihaz.json`.
+  Başlatma (PowerShell, `tools/mock-server` içinde): `$env:DATA_FILE = "<bu yol>"; npm start`. Dosya yoksa yeni
+  veriyle başlat ve cihazı `pair` ile yeniden eşleştir.
+- Aynı klasörde yardımcı betikler (geçici, repoda değil): `serlog.py` (port kopunca yeniden bağlanan seri log:
+  `python -I serlog.py COM11 <dosya> <sn>`), `rtctest.py` + `rtcan.py` (DS3231 hız ölçümü, `ds3231-testi` ile).
+- Kartta şu an cihaz yazılımı (`dev`, `USE_RTC=0`) yüklü. `ds3231-testi` yüklenirse sonra cihaz yazılımı yeniden
+  yüklenmeli (`pio run -e dev -t upload`); bölüm tablosu aynı olduğu için NVS/eşleşme/kuyruk korunuyor.
+
+## Sıradaki adımlar (sırayla)
+
+1. **Adım B kalanı:** B1 ve B2 kapandı (2026-11-06). Adım B commit'i kapanışta kullanıcıya önerildi; atılmadıysa
+   önce o (gizli bilgi taraması + kullanıcı onayı). Sonra **ilk iş:** `arastirmaci`'yı şu soruyla çalıştır:
+   "Açılışta ilk WebSocket bağlantısında `ws: kapandi` olayı neden `ws: baglandi`'dan önce geliyor ve oturum 2 ms'de
+   kopuyor?" Bakılacak: `net.cpp` (WebSocket olay işleyicisi, bağlanma zamanlaması WiFi bağlanır bağlanmaz mı,
+   `begin` / `loop` çağrı sırası), `.pio/libdeps/dev/WebSockets` içinde `WebSocketsClient` bağlantı/kapanma olayları,
+   sahte sunucu tarafında aynı anın logu. Log örneği BULGULAR B15. Rapora göre karar → `gelistirici` → kartta deneme.
+   Ardından kalan testler ("henüz denenmeyen").
+2. **Flash yeri (%91,4 dolu, 157 KB boş) — C2'den önce çözülmeli:** önce `esp-idf-size` ile neyin yer kapladığını
+   ölç; sonra sertifika paketini yalnız Let's Encrypt köklerine (ISRG Root X1/X2) indir, fontları sıkıştır
+   (`LV_USE_FONT_COMPRESSED`), gerekirse bölüm tablosunu yeniden dengele. Plan kullanıcıya sunulup onaylanacak.
+3. **Kapatma kodları:** `arduinoWebSockets` gelen close kodunu uygulamaya iletmiyor → 4409/4426 ayırt edilemiyor
+   (şimdilik "10 sn'den kısa oturumdan sonra 30 sn bekle"). Doğru çözüm: kütüphaneyi `lib/` altına alıp `WSop_close`
+   dalında kodu iletecek küçük yama. Onay gerekli.
+4. C2 kurulum sihirbazı (tasarımdaki WiFi seçimi, şifre klavyesi, eşleştirme kodu ekranları).
+5. C3 sonuç ekranlarını tasarıma birebir getir; C4 QR; C5 yönetim menüsü, bakım/güncelleme ekranı, OTA; C6 sözleşme v1.
+
+## Önemli kararlar (ayrıntı PRD §8)
+
+- WebSocket tek kalıcı bağlantı; MQTT ölçek büyürse. QR'da telefon cihazla aynı ağda olmalı (dış IP eşitliği).
+- Kayıt personele bağlı, karta değil; giriş/çıkış sırayla otomatik; cihaz iş kararı vermez.
+- micro SD yok; ayar NVS'te, kuyruk ham flash halkasında (LittleFS yavaş kaldı). DS3231 + CR2032, şarj direnci sökülü.
+- Platform Arduino-ESP32 3.3.12 + LVGL 9 (2.0.x bakımda değil). WebSocket `arduinoWebSockets` (`esp_websocket_client`
+  Arduino 3.3.12'de yok).
+- Geliştirmede yalnız `dev` derlemesi özel IPv4'e şifresiz bağlanabilir; `release` yalnız TLS.
+- Kurulum ekrandan; uzun işlerde (OTA, kuyruk silme) "Güncelleniyor / Bakım" ekranı, kart okunmaz.
+
+## Sözleşme v1 öncesi netleşecekler
+
+Sahte sunucunun seçtikleri (README "belirsiz" bölümü): `timeUnknown` → `rejected` + yöneticiye ayrı liste; geç gelen
+kuyruk okutması günün yönlerini yeniden hesaplar ama verilmiş `scanResult` değişmez; çift okutma kuralı 60 sn
+önce/sonra; 7 gün / 5 dk kuralı yalnız kuyruktaki okutmaya; `enrollConflict` sonrası tanımlama modu açık kalır.
+Cihazın seçtikleri: canlı sonuç yalnız kuyrukta başka kayıt yokken beklenir (sırayla onay korunsun diye);
+eşleşmemiş cihazda okutma kuyruğa yazılmaz; `hello.capabilities` şimdilik `["nfc","audio"]` (QR gelince eklenecek).
 
 ## Açık sorular
 
 - İzinler (panel): talep–onay mı, yönetici doğrudan mı; izin türleri. Panel projesinde netleşecek.
-- Sözleşme v1 öncesi netleşecek (sahte sunucunun seçtikleri, README "belirsiz" bölümü): `timeUnknown` → `rejected`;
-  geç gelen kuyruk okutması günün yönlerini yeniden hesaplar ama verilmiş `scanResult` değişmez; çift okutma
-  60 sn önce/sonra; 7 gün / 5 dk kuralı yalnız kuyruktaki okutmaya; `enrollConflict` sonrası tanımlama açık kalır.
 
 ## Bilinen sorunlar
 
+- **DS3231 modülü arızalı** (%3,2 hızlı, kararsız): saat kaynağı olarak kapalı (`USE_RTC=0`). Saat alınmadan
+  elektrik kesilirse o açılışın okutmaları `timeUnknown` gider. Sağlam modül alınırsa yeniden açılabilir (PRD §8).
+- **Açılışta ilk WebSocket bağlantısı hemen kopuyor** (B15): `kapandi` olayı `baglandi`'dan önce, oturum 2 ms,
+  ardından 30 sn bekleme. Daha önce görülen "ilk bağlanışta 1006 kopması" ile aynı olabilir.
+- Flash %91,4 dolu (yukarıda).
 - Barlow'da `→` yok; tasarımdaki oklar başka biçimde çizilecek.
-- Büyük Türkçe büyük harflerde İ noktası ve Ş çengeli büyük harf yüksekliğinin dışına taşar: kutular fontun
-  satır yüksekliğine göre boyutlanmalı (88 px için 97 px).
-- `pn532_test` sürüm sabitlenmediği için artık yeni platformla derlenmiyor (kullanıcı kararı: dokunulmadı).
-
-- PN532'ye açılıştaki ilk komut bazen düşüyor (test tezgâhında tekrar deneniyor).
+- Büyük Türkçe büyük harflerde İ noktası ve Ş çengeli büyük harf yüksekliğinin dışına taşar: kutular fontun satır
+  yüksekliğine göre boyutlanmalı (88 px font için 97 px).
+- Başlık fontlarında (Semi Condensed Bold) küçük harf yok; başlıklar büyük harfle yazılır.
 - PN532 okuma mesafesi 3.3V'ta birkaç cm.
+- `pn532_test` sürüm sabitlenmediği için artık yeni platformla derlenmiyor (kullanıcı kararı: dokunulmadı; çözüm
+  `platform = espressif32@7.1.0`).
+- Kartta şu an Adım B `dev` yazılımı (`USE_RTC=0`) yüklü ve sahte sunucuyla eşleşmiş; sahte sunucu verisi oturumun
+  geçici klasöründe (`mock-data-cihaz.json`, `DATA_FILE` ile verilir; önceki oturumun dosyası kopyalanarak sürdürüldü)
+  — yeni oturumda sunucu yeni veriyle başlarsa cihaz `pair` ile yeniden eşleşir.

@@ -1,0 +1,56 @@
+# Personel Takip Cihazı
+
+Mağaza girişindeki dokunmatik ekranlı kart okuyucu (Guition JC4827W543 + PN532). Personel kart okutur ya da QR'ı
+telefonla tarar; giriş/çıkış Kodbox paneline WebSocket ile gider. Bu repo **cihaz yazılımını**, cihaz ↔ sunucu
+**sözleşmesini** ve geliştirme için **sahte sunucuyu** içerir. Panel ayrı proje: `C:\Users\MehmetAkif\projeler\kodbox_entegre`
+(`kodbox-entegre` tireli olan eskidir, kullanılmaz; eski sistemden veri/kod alınmaz).
+
+Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen sorunlar), `docs/PRD.md` (kararlar),
+`docs/cihaz-api-sozlesmesi.md` (sözleşme; cihaz da sahte sunucu da buna uyar, çelişkide sözleşme kazanır),
+`docs/BULGULAR.md` (iddialar ve doğrulama durumu; "doğrulanmadı" olana dayanarak karar verilmez).
+
+## Klasörler
+
+| Yol | İçerik |
+|---|---|
+| `docs/` | PRD, DURUM, sözleşme v0 |
+| `firmware/cihaz/` | Gerçek cihaz yazılımı (PlatformIO, ortamlar `dev` / `release`) |
+| `firmware/tests/kuyruk-guc-testi/` | Kuyruk güç kesintisi testi (eski platform, `espressif32@7.1.0`) |
+| `firmware/tests/ds3231-testi/` | Bağımsız DS3231 hız testi (RTClib 2.1.4, cihazla aynı platform ve bölüm tablosu) |
+| `tools/mock-server/` | Sahte sunucu (Node.js 22 + `ws`): `npm start`, `npm run sim`, `npm test` |
+
+## Mimari (özet)
+
+- **Donanım:** ESP32-S3 N4R8 (4 MB flash, 8 MB PSRAM), NV3041A 480×272 QSPI, GT911 dokunmatik (Wire: IO8/IO4).
+  `Wire1` (IO17/IO18, 100 kHz): PN532 `0x24`, DS3231 `0x68` (modül %3 hızlı, saat kaynağı olarak kapalı:
+  `USE_RTC=0`), 24C32 `0x57` (kullanılmıyor). Saat yalnız NTP / sunucu `welcome`'dan; saatsiz okutma
+  `bootId` + `uptimeMs` ile saklanıp aynı açılışta hesaplanır. Ses MAX98357A
+  (IO9/IO14/IO16, P1 5V); kart üstü NS4168 pinleri IO2/41/42 açılışta OUTPUT LOW. Ayrıntı: PRD §4,
+  `C:\Users\MehmetAkif\claude\JC4827W543\CLAUDE.md`.
+- **Platform:** pioarduino `55.03.312-1` (Arduino-ESP32 3.3.12 / IDF 5.5.5), LVGL 9.5.0, Arduino_GFX 1.6.9,
+  `links2004/WebSockets@2.7.3`. Fontlar: Barlow / Barlow Semi Condensed (OFL), `fonts/build_fonts.ps1` ile
+  `lv_font_conv@1.5.3` → `src/fonts/` (Montserrat'ta Türkçe yok).
+- **Görevler:** LVGL yalnız çekirdek 1 / ana döngü. `nfc` görevi (çekirdek 0) `Wire1`'in tek sahibi; DS3231'e
+  erişim onun istek kuyruğundan. `net` görevi (çekirdek 0) WiFi / SNTP / eşleşme / WebSocket.
+- **Kuyruk:** ham flash halkası (`queue` bölümü, 96 × 4 KB, 32 B kayıt, CRC16, "gönderildi" baytı 0xFF→0x00).
+  Önce yaz, sonra gönder; silme yalnız boşta (`queue_maintain`). Bölüm tablosu `partitions.csv` (app0/app1 1,75 MB).
+- **Bağlantı:** tek kalıcı WebSocket (443, Bearer token); eşleştirme ve OTA indirme HTTPS. TLS her zaman sertifika
+  paketiyle doğrulanır (paket `NULL` verilirse kütüphane sessizce doğrulamayı kapatır — paketi hep açıkça ver).
+  Şifresiz `http`/`ws` yalnız `dev` derlemesinde ve yalnız özel IPv4 adreslerine.
+- **Kurallar:** cihaz iş kararı vermez; kayıt personele bağlı (karta değil); rastgele UID (4 bayt, ilk bayt 0x08)
+  cihazda reddedilir; kart verisinden yalnız UID okunur (PAN / son kullanma / ad asla okunmaz, gösterilmez, loglanmaz).
+
+## Geliştirme kuralları
+
+- **`pio` yalnız PowerShell'den çalıştırılır** (Git Bash'te Espressif kurulum aracı "MSys/Mingw is not supported"
+  der, araç zinciri kurulmaz). Aynı anda iki `pio` süreci çalıştırma (`~/.platformio/penv` bozulur). İnternet yavaş
+  ve kesintili olabilir; büyük indirmeleri agent'a verme.
+- Derleme: `pio run -e dev` / `pio run -e release`; yükleme `-t upload` (COM11). Seri port 115200; açarken DTR/RTS
+  cihazı sıfırlar.
+- Sahte sunucu testleri her sözleşme değişikliğinde çalıştırılır (`npm test`).
+- WiFi şifresi, token, `qrSecret` koda, loga, dokümana yazılmaz; WiFi şifresini kullanıcı kendisi girer. Panelin alan
+  adı da repoya yazılmaz (varsayılan derlemede verilir).
+- Kod ve yorumlar İngilizce (yorum seyrek); ekran metinleri Türkçe. Kutular fontun satır yüksekliğine göre
+  boyutlanır (Türkçe İ noktası / Ş çengeli taşar). Barlow'da `→` yok.
+- Genel çalışma kuralları (plan → onay → uygulama, commit yalnız onayla, gizli bilgi taraması, agent'lar commit
+  atmaz, kodlama `gelistirici` agent'ına) kullanıcının global `CLAUDE.md`'sindedir.

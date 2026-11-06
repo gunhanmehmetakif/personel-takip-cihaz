@@ -22,3 +22,6 @@ struct BoardStats
   uint32_t flushMs;   // total time spent pushing the canvas to the panel
 };
 BoardStats board_take_stats();
+
+// Backlight, 0-100 (floored at 10 so a bad setting cannot leave the screen dark).
+void board_set_brightness(uint8_t percent);

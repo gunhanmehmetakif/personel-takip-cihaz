@@ -372,6 +372,40 @@ QueueResult queue_append(QueueRecord &rec)
   return Q_OK;
 }
 
+bool queue_peek(QueueRecord &out)
+{
+  if (!part || totUnacked == 0) return false;
+  uint32_t seq = curSeq, slot = curSlot; // same walk as queue_ack, read-only
+  for (;;)
+  {
+    int s = findBySeq(seq);
+    if (s < 0)
+    {
+      s = oldestAbove(seq);
+      if (s < 0) return false;
+      seq = secs[s].seq;
+      slot = 0;
+    }
+    if (slot >= secs[s].fill)
+    {
+      if (s == headSec) return false;
+      int nx = oldestAbove(seq);
+      if (nx < 0) return false;
+      seq = secs[nx].seq;
+      slot = 0;
+      continue;
+    }
+    QueueRecord rec;
+    if (esp_partition_read(part, slotOffset(s, slot), &rec, sizeof(rec)) != ESP_OK) return false;
+    if (rec.tag == kTagValid && rec.ackMark == 0xFF)
+    {
+      out = rec;
+      return true;
+    }
+    slot++;
+  }
+}
+
 int queue_ack(uint32_t n, uint32_t *maxRecUs)
 {
   if (maxRecUs) *maxRecUs = 0;

@@ -1,6 +1,5 @@
 /*******************************************************************************
- * Personel takip cihazi - step A: hardware on the new platform (Arduino-ESP32 3.3.x,
- * LVGL 9). Demo app: RTC clock, card -> beep -> offline queue, touch test.
+ * Personel takip cihazi - step B: networking on top of the step A hardware.
  *
  *   PN532 (I2C) on P4:  GND, 3.3V, SDA IO17, SCL IO18      (Wire1, 0x24)
  *   DS3231 (0x68) on the same Wire1 bus
@@ -8,25 +7,29 @@
  *   Touch (GT911):      Wire on IO8/IO4
  *   On-board NS4168:    IO2/IO41/IO42 parked LOW (else the amp hisses)
  *
- * Core 1: LVGL + canvas flush + queue writes (this file's loop). Core 0: nfc task, tone task.
+ * Core 1: LVGL, protocol (session.cpp), queue writes (this file's loop).
+ * Core 0: nfc task, tone task, net task (WiFi / TLS / WebSocket).
  ******************************************************************************/
 #include <Arduino.h>
 #include <Preferences.h>
 #include "board.h"
+#include "cli.h"
+#include "net.h"
 #include "nfc.h"
 #include "queue.h"
+#include "session.h"
+#include "settings.h"
+#include "timekeeper.h"
 #include "tone.h"
-#include "ui_demo.h"
+#include "ui.h"
 
-#define UNIX_2000 946684800u // seconds from 1970 to 2000
-#define STATUS_MS 10000
-#define IDLE_AFTER_CARD_MS 2000 // queue_maintain() waits this long after a card
+#define STATUS_MS 30000
 
-static QueueHandle_t s_events;
+static QueueHandle_t s_events;    // nfc task -> loop
+static QueueHandle_t s_netEvents; // net task -> loop
 static bool s_queueOk;
 static uint32_t s_bootId;
-static uint32_t s_seq;
-static uint32_t s_lastCardMs;
+static bool s_ready; // setup() got as far as starting the tasks
 
 static const char *resetName(esp_reset_reason_t r)
 {
@@ -66,7 +69,7 @@ static void queue_setup()
   QueueRecovery rec = queue_recover();
   if (rec.corrupt || rec.cursorBad || rec.gap)
   {
-    // Demo device: start clean. The real app must decide what to do with unsent records.
+    // Development device: start clean. A production policy for unsent records is still open.
     Serial.printf("queue: BOZUK (corrupt=%d cursor=%d gap=%d), siliniyor\n", rec.corrupt, rec.cursorBad, rec.gap);
     queue_erase_all();
     rec = queue_recover();
@@ -84,91 +87,6 @@ static void queue_setup()
                 (unsigned)rec.deadSlots, (unsigned)s_bootId);
 }
 
-static void handle_card(const NfcCard &card)
-{
-  s_lastCardMs = millis();
-  if (card.randomUid)
-  {
-    Serial.printf("kart: uid=%s rastgele UID, kuyruga yazilmadi\n", card.uidHex);
-    ui_demo_card_result(card, CARD_RANDOM_UID, 0, queue_unacked());
-    return;
-  }
-  if (!s_queueOk)
-  {
-    ui_demo_card_result(card, CARD_QUEUE_ERROR, 0, 0);
-    return;
-  }
-
-  QueueRecord r;
-  memset(&r, 0, sizeof(r));
-  r.bootId = s_bootId;
-  r.seq = ++s_seq;
-  r.uptimeMs = card.atMs;
-  r.uidLen = card.uidLen;
-  memcpy(r.uid, card.uid, card.uidLen);
-  // The DS3231 keeps Istanbul wall-clock time; stored as "seconds since 1970 as if it were UTC".
-  r.unixTime = card.hasTime ? card.rtcSecs + UNIX_2000 : 0;
-
-  uint32_t t0 = micros();
-  QueueResult res = queue_append(r);
-  uint32_t us = micros() - t0;
-  if (res != Q_OK) s_seq--;
-  Serial.printf("kart: uid=%s sira=%u.%u zaman=%s ekleme=%u us sonuc=%d bekleyen=%u\n", card.uidHex,
-                (unsigned)r.bootId, (unsigned)r.seq, card.hasTime ? "var" : "yok", (unsigned)us, (int)res,
-                (unsigned)queue_unacked());
-  ui_demo_card_result(card, res == Q_OK ? CARD_QUEUED : (res == Q_FULL ? CARD_QUEUE_FULL : CARD_QUEUE_ERROR), us,
-                      queue_unacked());
-}
-
-// Bench commands over serial: a = ack the whole queue, T<date time> = set the RTC
-// (T2026-11-05 14:30:00 + newline), t / e = test beeps.
-static void handle_serial()
-{
-  static char line[40];
-  static int len = -1; // -1: not collecting a T line
-  static uint32_t started;
-  if (len >= 0 && millis() - started > 10000) len = -1;
-  while (Serial.available())
-  {
-    int c = Serial.read();
-    if (len >= 0)
-    {
-      if (c == '\r') continue;
-      if (c != '\n')
-      {
-        if (len < (int)sizeof(line) - 1) line[len++] = (char)c;
-        else len = (int)sizeof(line); // overflow marker
-        continue;
-      }
-      bool over = len >= (int)sizeof(line);
-      line[over ? 0 : len] = 0;
-      len = -1;
-      int y, mo, d, h, mi, s, used = 0;
-      if (over || sscanf(line, "%d-%d-%d %d:%d:%d%n", &y, &mo, &d, &h, &mi, &s, &used) != 6 || line[used] != 0)
-      {
-        Serial.println("rtc: HATA bicim, beklenen T2026-11-05 14:30:00");
-        continue;
-      }
-      DateTime dt = {(uint16_t)y, (uint8_t)mo, (uint8_t)d, (uint8_t)h, (uint8_t)mi, (uint8_t)s};
-      if (y < 2000 || y > 2099 || !rtc_fields_ok(dt)) Serial.println("rtc: HATA aralik disi");
-      else if (!nfc_request_settime(dt)) Serial.println("rtc: HATA mesgul, tekrar dene");
-      continue;
-    }
-    if (c == 'T')
-    {
-      len = 0;
-      started = millis();
-    }
-    else if (c == 't') tone_play(TONE_OK);
-    else if (c == 'e') tone_play(TONE_ERR);
-    else if (c == 'a' && s_queueOk)
-    {
-      int n = queue_ack(queue_unacked(), nullptr);
-      Serial.printf("queue: %d kayit onaylandi, bekleyen=%u\n", n, (unsigned)queue_unacked());
-    }
-  }
-}
-
 static void print_status()
 {
   static uint32_t last;
@@ -178,11 +96,9 @@ static void print_status()
   last = now;
   BoardStats bs = board_take_stats();
   float fps = bs.refreshes * 1000.0f / dt;
-  float perRender = bs.refreshes ? (float)bs.renderMs / bs.refreshes : 0;
-  float perFlush = bs.refreshes ? (float)bs.flushMs / bs.refreshes : 0;
-  Serial.printf("durum: heap=%u (en buyuk blok %u) psram=%u lvgl=%.1f yenileme/sn render=%.1f ms flush=%.1f ms kuyruk=%u\n",
+  Serial.printf("sistem: heap=%u (en buyuk blok %u) psram=%u lvgl=%.1f yenileme/sn kuyruk=%u\n",
                 (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                (unsigned)ESP.getFreePsram(), fps, perRender, perFlush, (unsigned)(s_queueOk ? queue_unacked() : 0));
+                (unsigned)ESP.getFreePsram(), fps, (unsigned)(s_queueOk ? queue_unacked() : 0));
 }
 
 void setup()
@@ -197,7 +113,7 @@ void setup()
 
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0); // no USB host (device on its own): never block on a full CDC buffer
-  delay(1500); // let the USB monitor attach so the boot lines are not lost
+  delay(1500);              // let the USB monitor attach so the boot lines are not lost
   Serial.printf("cihaz: basliyor (Arduino-ESP32 %s, IDF %s)\n", ESP.getSdkVersion(), IDF_VER);
   Serial.printf("boot: reset sebebi = %s, heap=%u psram=%u\n", resetName(esp_reset_reason()),
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
@@ -208,27 +124,58 @@ void setup()
     return;
   }
   Serial.printf("boot: panel hazir, psram=%u\n", (unsigned)ESP.getFreePsram());
-  ui_demo_build();
+  ui_build();
 
+  settings_load();
+  time_begin();
   queue_setup();
+  session_begin(s_bootId, s_queueOk);
+  cli_begin(s_queueOk);
 
   s_events = xQueueCreate(6, sizeof(NfcEvent));
+  s_netEvents = xQueueCreate(8, sizeof(NetEvent));
   tone_begin();
   nfc_start(s_events);
+  net_begin(s_netEvents);
+
+  Serial.printf("boot: wifi=%s sunucu=%s eslesme=%s\n", g_set.ssid[0] ? g_set.ssid : "(yok)",
+                g_set.server[0] ? g_set.server : "(yok)", g_set.paired ? g_set.deviceId : "(yok)");
+  net_wifi(g_set.ssid, g_set.pass);
+  if (g_set.paired) net_ws_start(g_set.wsUrl, g_set.token);
+  Serial.println("komutlar icin 'help' yazin");
+  s_ready = true;
 }
 
 void loop()
 {
+  if (!s_ready)
+  {
+    delay(100);
+    return;
+  }
   static NfcEvent ev;
   if (s_events)
   {
     while (xQueueReceive(s_events, &ev, 0) == pdTRUE)
     {
-      if (ev.type == NFC_EV_CARD) handle_card(ev.card);
-      else ui_demo_on_event(ev);
+      switch (ev.type)
+      {
+      case NFC_EV_CARD: session_on_card(ev.card); break;
+      case NFC_EV_REMOVED: session_on_card_removed(); break;
+      case NFC_EV_STATUS: session_on_nfc_status(ev.found); break;
+      case NFC_EV_CLOCK: time_on_rtc(ev.rtcValid, ev.rtcSecs); break;
+      }
     }
   }
-  handle_serial();
+  static NetEvent nev;
+  if (s_netEvents)
+  {
+    while (xQueueReceive(s_netEvents, &nev, 0) == pdTRUE) session_on_net(nev);
+  }
+  cli_poll();
+  time_poll();
+  session_tick();
+  ui_tick();
 
   uint32_t wait = board_poll();
   print_status();
@@ -236,7 +183,7 @@ void loop()
   // Flash erase stalls both cores for milliseconds: only when nothing is going on.
   static uint32_t lastMaint;
   uint32_t now = millis();
-  if (s_queueOk && now - s_lastCardMs > IDLE_AFTER_CARD_MS && now - lastMaint >= 100)
+  if (s_queueOk && session_idle() && now - lastMaint >= 100)
   {
     lastMaint = now;
     queue_maintain(nullptr);
