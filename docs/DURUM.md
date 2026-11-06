@@ -48,6 +48,12 @@ okutma açılış süresinden doğru hesaplanıyor, saat bilinirken çevrimdış
 başlangıç hatası (B16), `net.cpp` `Wsc::heartbeatArm` bağlantı kurulunca zamanlayıcıyı baştan başlatıyor. Kartta 5
 yeniden başlatmada bağlantı hep ilk denemede kaldı (10-15 sn aralığı dahil). Kapatma kodları (B3) C5'e ertelendi (PRD §8).
 
+**2026-11-06 (üçüncü oturum, devam):** kartta denendi: sunucu `reboot` ve `unpair` komutları + seri `pair` ile yeniden
+eşleşme çalışıyor (B17). Yeniden başlatmada ara sıra kilitlenen `Wire1` için `nfc.cpp`'ye açılışta / PN532 kaybolunca
+9 darbe + STOP kurtarması eklendi; uzaktan yeniden başlatma 15/15 başarılı, 2'sinde kurtarma devreye girdi (B22).
+Seri port (RTS/EN) resetinde PN532 SCL'yi kalıcı tutabiliyor, yalnız güç kesintisi kurtarıyor (B20; geliştirmede
+olur, sahada yalnız RST düğmesi). **401 reddi hâlâ tanınmıyor** (B18/B21): sebep kütüphane, düzeltme bekliyor.
+
 **Henüz denenmeyen:** `wsstest` ile wss + sertifika paketi (ve kötü sertifikada temiz hata), "Eşleşmeyi kaldır",
 "Yeniden başlat", 401 ile reddetme, uzun süreli kararlılık (bellek sızıntısı).
 
@@ -75,7 +81,10 @@ yeniden başlatmada bağlantı hep ilk denemede kaldı (10-15 sn aralığı dahi
 ## Sıradaki adımlar (sırayla)
 
 1. **Adım B kalanı:** B1, B2, B15 kapandı. B15 düzeltmesi + doküman commit'i kullanıcı onayı bekliyor olabilir
-   (`git status`). Sonra "henüz denenmeyen" testler (eşleşmeyi kaldır, yeniden başlat, 401, `wsstest`, uzun süre).
+   (`git status`). Sonra: **401 düzeltmesi** (B21: kütüphaneyi `lib/` altına al,
+   `clientIsConnected`'da `available()==0` şartı; DISCONNECTED'da fazladan bağlantıyı önle; aynı adımda B3 close kodu
+   da düşünülebilir) → kartta 401 testi. Ardından `wsstest` (internete çıkış izni gerekli) ve uzun süreli bellek testi.
+   Küçük iş: `nfc.cpp` "kurtarilamaz" logu yalnız değişince basılsın.
 2. **Flash yeri (%91,4 dolu, 157 KB boş) — C2'den önce çözülmeli:** önce `esp-idf-size` ile neyin yer kapladığını
    ölç; sonra sertifika paketini yalnız Let's Encrypt köklerine (ISRG Root X1/X2) indir, fontları sıkıştır
    (`LV_USE_FONT_COMPRESSED`), gerekirse bölüm tablosunu yeniden dengele. Plan kullanıcıya sunulup onaylanacak.
@@ -112,6 +121,9 @@ eşleşmemiş cihazda okutma kuyruğa yazılmaz; `hello.capabilities` şimdilik 
 - **DS3231 modülü arızalı** (%3,2 hızlı, kararsız): saat kaynağı olarak kapalı (`USE_RTC=0`). Saat alınmadan
   elektrik kesilirse o açılışın okutmaları `timeUnknown` gider. Sağlam modül alınırsa yeniden açılabilir (PRD §8).
 - Flash %91,4 dolu (yukarıda).
+- **401 reddi tanınmıyor** (B21): cihaz token geçersiz olunca eşleşmeyi kaldırmıyor, geri çekilmeyle denemeye devam
+  ediyor. Her kopmada sunucuya hemen kapanan fazladan bir bağlantı gidiyor.
+- Seri port resetinde (pio upload, test betikleri) PN532 bazen SCL'yi kalıcı tutuyor: USB çıkar-tak gerekir (B20).
 - Barlow'da `→` yok; tasarımdaki oklar başka biçimde çizilecek.
 - Büyük Türkçe büyük harflerde İ noktası ve Ş çengeli büyük harf yüksekliğinin dışına taşar: kutular fontun satır
   yüksekliğine göre boyutlanmalı (88 px font için 97 px).

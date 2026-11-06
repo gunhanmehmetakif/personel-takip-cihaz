@@ -118,12 +118,72 @@ static void post(NfcEventType type)
   xQueueSend(s_events, &s_ev, pdMS_TO_TICKS(100));
 }
 
+// I2C bus clear (NXP UM10204 3.1.16). Call only while Wire1 is not started. Returns true when the bus is free.
+// logAlways: print a line even if the bus was already free (boot); otherwise only when it was stuck.
+static bool busClear(bool logAlways)
+{
+  pinMode(NFC_SDA, INPUT_PULLUP);
+  pinMode(NFC_SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  int sda0 = digitalRead(NFC_SDA);
+  int scl0 = digitalRead(NFC_SCL);
+  if (sda0 && scl0)
+  {
+    if (logAlways) Serial.println("nfc: hat SDA=1 SCL=1 (serbest)");
+    return true;
+  }
+  if (!scl0)
+  {
+    Serial.printf("nfc: hat SDA=%d SCL=0 (kurtarilamaz)\n", sda0);
+    pinMode(NFC_SDA, INPUT);
+    pinMode(NFC_SCL, INPUT);
+    return false;
+  }
+
+  int pulses = 0;
+  pinMode(NFC_SCL, OUTPUT_OPEN_DRAIN);
+  digitalWrite(NFC_SCL, HIGH);
+  while (pulses < 9 && !digitalRead(NFC_SDA))
+  {
+    digitalWrite(NFC_SCL, LOW);
+    delayMicroseconds(5);
+    digitalWrite(NFC_SCL, HIGH);
+    delayMicroseconds(5);
+    pulses++;
+  }
+  // STOP: SDA low -> high while SCL is high
+  pinMode(NFC_SDA, OUTPUT_OPEN_DRAIN);
+  digitalWrite(NFC_SDA, LOW);
+  digitalWrite(NFC_SCL, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(NFC_SDA, HIGH);
+  delayMicroseconds(5);
+  pinMode(NFC_SDA, INPUT_PULLUP);
+  pinMode(NFC_SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  int sda1 = digitalRead(NFC_SDA);
+  bool busFree = sda1 && digitalRead(NFC_SCL);
+  Serial.printf("nfc: hat SDA=%d SCL=%d -> %d darbe -> SDA=%d (%s)\n", sda0, scl0, pulses, sda1,
+                busFree ? "kurtarildi" : "KURTARILAMADI");
+  return busFree;
+}
+
+// Wire1 owner (nfc task) only: restart the bus after clearing it.
+static void recoverBus()
+{
+  Wire1.end();
+  busClear(false);
+  Wire1.begin(NFC_SDA, NFC_SCL, NFC_HZ);
+  Wire1.setTimeOut(100);
+}
+
 static void scanBus(char *out, size_t cap)
 {
   out[0] = 0;
   size_t o = 0;
   int n = 0;
-  for (uint8_t a = 0x08; a < 0x78; a++)
+  static const uint8_t addrs[] = {0x24, 0x57, 0x68}; // PN532, 24C32, DS3231
+  for (uint8_t a : addrs)
   {
     Wire1.beginTransmission(a);
     if (Wire1.endTransmission() == 0)
@@ -234,6 +294,7 @@ static void onCard(const Target &t, uint32_t now, uint32_t seq)
 static void nfc_task(void *)
 {
   Wire1.setBufferSize(320);
+  busClear(true);
   Wire1.begin(NFC_SDA, NFC_SCL, NFC_HZ);
   Wire1.setTimeOut(100); // PN532 stretches the clock
 
@@ -264,6 +325,7 @@ static void nfc_task(void *)
       s_fails = 0;
       if (!up)
       {
+        recoverBus();
         uint32_t waitMs = quickTries++ < QUICK_RETRIES ? 200 : RETRY_MS;
         for (uint32_t i = 0; i < waitMs / 100; i++) // keep the clock and requests alive meanwhile
         {
@@ -289,6 +351,7 @@ static void nfc_task(void *)
       Serial.println("nfc: PN532 yanit vermiyor, yeniden deneniyor");
       post(NFC_EV_STATUS);
       lastFound = false;
+      recoverBus();
       continue;
     }
 

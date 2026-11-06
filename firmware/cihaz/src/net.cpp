@@ -175,6 +175,7 @@ static void onWsEvent(WStype_t type, uint8_t *payload, size_t length)
     post(NE_WS_UP);
     break;
   case WStype_DISCONNECTED:
+    Serial.printf("ws: kopma sebebi \"%.*s\"\n", (int)length, payload ? (const char *)payload : "");
     S.down = true;
     S.reason = WD_LOST;
     S.httpCode = 0;
