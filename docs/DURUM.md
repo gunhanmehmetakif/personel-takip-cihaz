@@ -17,10 +17,15 @@ Panel tarafı için genel PRD: `C:\Users\MehmetAkif\projeler\kodbox_entegre\docs
 - C0 bitti: sahte sunucu `tools/mock-server` (Node.js 22 + `ws`). `npm start` → `http://<PC-IP>:8080/yonetim`;
   `npm run sim` sahte cihaz; `npm test` 57 sözleşme testi geçiyor. Kullanım: `tools/mock-server/README.md`.
 
+- C1 Adım A bitti (2026-11-06): `firmware/cihaz` Arduino 3.3.12 + LVGL 9.5 + Arduino_GFX 1.6.9 üzerinde; ekran,
+  dokunmatik (kendi GT911 sürücüsü), PN532, DS3231, MAX98357A (IDF 5 i2s_std), kuyruk, 13 Barlow fontu (Türkçe)
+  kartta doğrulandı. Flash %45 (821 KB / 1.835 KB). Kuyruk yazma 0,23 ms, PN532 0 hata.
+  Kartta şu an bu demo yüklü; kuyrukta güç testinden kalan ~1.600 kayıt var (gerçek kullanımdan önce silinecek).
+
 ## Sıradaki işler
 
-1. **C1 kalanı:** WebSocket istemci denemesi (TLS + ping + yeniden bağlanma), Arduino/LVGL sürüm kararı,
-   Barlow fontlarının Türkçe harfleriyle LVGL'ye çevrilmesi.
+1. **C1 Adım B — ağ:** `arduinoWebSockets` ile sahte sunucuya bağlanma (eşleştirme, hello/welcome, scan/scanResult,
+   ping, yeniden bağlanma, kapatma kodları), WiFi bilgisi seri porttan NVS'e; wss + sertifika paketi denemesi.
 
 ## Açık sorular
 
@@ -28,10 +33,13 @@ Panel tarafı için genel PRD: `C:\Users\MehmetAkif\projeler\kodbox_entegre\docs
 - Sözleşme v1 öncesi netleşecek (sahte sunucunun seçtikleri, README "belirsiz" bölümü): `timeUnknown` → `rejected`;
   geç gelen kuyruk okutması günün yönlerini yeniden hesaplar ama verilmiş `scanResult` değişmez; çift okutma
   60 sn önce/sonra; 7 gün / 5 dk kuralı yalnız kuyruktaki okutmaya; `enrollConflict` sonrası tanımlama açık kalır.
-- WebSocket istemci kütüphanesi: Arduino içinde `esp_websocket_client` / ESP-IDF / `arduinoWebSockets`.
-- Arduino-ESP32 2.0.17 + LVGL 8.4'te kalmak mı, 3.x + LVGL 9'a geçmek mi.
 
 ## Bilinen sorunlar
+
+- Barlow'da `→` yok; tasarımdaki oklar başka biçimde çizilecek.
+- Büyük Türkçe büyük harflerde İ noktası ve Ş çengeli büyük harf yüksekliğinin dışına taşar: kutular fontun
+  satır yüksekliğine göre boyutlanmalı (88 px için 97 px).
+- `pn532_test` sürüm sabitlenmediği için artık yeni platformla derlenmiyor (kullanıcı kararı: dokunulmadı).
 
 - PN532'ye açılıştaki ilk komut bazen düşüyor (test tezgâhında tekrar deneniyor).
 - PN532 okuma mesafesi 3.3V'ta birkaç cm.

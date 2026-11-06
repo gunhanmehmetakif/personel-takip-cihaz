@@ -167,13 +167,18 @@ sunucuya **göndermez**, kuyruğa yazmaz; ekranda "Bu kart kullanılamaz" göste
 - PlatformIO, Arduino_GFX (NV3041A QSPI), GT911 dokunmatik, I2S ses, NVS (ayar, anahtar), ham flash halkası (kuyruk),
   mbedTLS + sertifika paketi (doğrulamasız TLS yasak).
 - Temel: `pn532_test` modülleri (`board`, `touch`, `pn532` — kendi I2C sürücüsü, `nfc` — `Wire1`'in tek sahibi
-  çekirdek 0 görevi, `rtc`, `tone`). Test tezgâhı Arduino-ESP32 2.0.17 + LVGL 8.4 kullanıyor; sürüm yükseltme
-  (Arduino 3.x / LVGL 9) C1'de WebSocket denemesiyle birlikte karara bağlanır.
-- **Font:** LVGL'nin Montserrat'ında Türkçe harf yok; tasarımdaki Barlow / Barlow Semi Condensed, Türkçe harfleriyle
-  `lv_font_conv` ile üretilir.
-- **Açık nokta:** WebSocket istemcisi. ESP-IDF `esp_websocket_client` (otomatik yeniden bağlanma, ping,
-  sertifika paketi) Arduino 3.x altında kullanılabiliyor mu, C1'de denenecek. Değilse ESP-IDF'e geçiş ya da
-  Links2004 `arduinoWebSockets` — karar testten sonra.
+  çekirdek 0 görevi, `rtc`, `tone`) yeni temele taşınır. Yazılım `firmware/cihaz/`.
+- **Platform (karar 2026-11-05):** Arduino-ESP32 **3.3.12** (ESP-IDF 5.5.5), PlatformIO'da pioarduino
+  `55.03.312-1` sürümüne sabit + **LVGL 9**. Gerekçe: 2.0.x bakımda değil (WiFi/TLS güvenlik düzeltmesi gelmez),
+  cihaz yıllarca internete bağlı çalışacak; geçiş arayüz yazılmadan önce en ucuz. Ekran/ses yeni temelde
+  çalışmazsa durulur, yeniden değerlendirilir.
+- **WebSocket (karar 2026-11-06):** Links2004 `arduinoWebSockets` (yeniden bağlanma, ping/pong, sertifika paketiyle
+  TLS). İlk tercih Espressif `esp_websocket_client` idi; Arduino 3.3.12 ile gelmiyor, eklemek bütün IDF
+  kütüphanelerini her derlemede yeniden derlemeyi gerektiriyor — bırakıldı.
+- **Derleme ortamı:** pioarduino `pio` komutu PowerShell'den çalıştırılır (Git Bash'te Espressif kurulum aracı
+  çalışmıyor).
+- **Font:** LVGL'nin Montserrat'ında Türkçe harf yok; tasarımdaki Barlow / Barlow Semi Condensed (OFL), Türkçe
+  harfleriyle `lv_font_conv` ile üretilir; büyük boyutlarda yalnız gereken harfler.
 - Görevler: ekran (LVGL) bir çekirdekte; ağ ve NFC diğerinde. Bekçi zamanlayıcı (watchdog) açık.
 - Güncelleme (C5): imzalı yazılım, HTTPS ile indirme, açılış testi geçmezse eski sürüme dönüş.
 
