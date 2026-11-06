@@ -144,7 +144,7 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
   - Kapasite ~3.800 okutma (30 blok × 127); günde 50 okutmayla ~76 gün, her blok ~80 günde bir silinir.
   - Silme anı: blok silme (en kötü ~9 ms) yalnız cihaz boştayken yapılır: sonuç ekranı açık değilken, okuyucuda
     kart yokken, sunucu cevabı beklenmiyorken. Bu kadar kısa süre için "bakımda" ekranı gösterilmez; bekleyen
-    kart hemen ardından okunur. Uzun işlerde (uzaktan güncelleme, ilk açılışta kuyruk bölümünü silme) tam ekran
+    kart hemen ardından okunur. Uzun işlerde (ilk açılışta kuyruk bölümünü silme) tam ekran
     "Güncelleniyor / Bakım" ekranı gösterilir: ilerleme yüzdesi ve kalan süre; bu sırada kart okunmaz (kullanıcı
     önerisi, 2026-11-05).
 - **Güç kesintisi testi sonucu (2026-11-05):** önce LittleFS denendi: 8/8 kesinti sorunsuz ama yazma kuyruk
@@ -180,7 +180,7 @@ sunucuya **göndermez**, kuyruğa yazmaz; ekranda "Bu kart kullanılamaz" göste
 - **Font:** LVGL'nin Montserrat'ında Türkçe harf yok; tasarımdaki Barlow / Barlow Semi Condensed (OFL), Türkçe
   harfleriyle `lv_font_conv` ile üretilir; büyük boyutlarda yalnız gereken harfler.
 - Görevler: ekran (LVGL) bir çekirdekte; ağ ve NFC diğerinde. Bekçi zamanlayıcı (watchdog) açık.
-- Güncelleme (C5): imzalı yazılım, HTTPS ile indirme, açılış testi geçmezse eski sürüme dönüş.
+- Güncelleme: uzaktan güncelleme yok (2026-11-06); panelden USB ile tarayıcıdan yükleme (§8).
 
 ## 7. Aşamalar
 
@@ -191,7 +191,7 @@ sunucuya **göndermez**, kuyruğa yazmaz; ekranda "Bu kart kullanılamaz" göste
 | C2 | Kurulum sihirbazı + kalıcı ayarlar |
 | C3 | Kart okutma, sonuç ekranları, çevrimdışı kuyruk |
 | C4 | QR, sunucudan gelen durum, kart tanımlama modu |
-| C5 | Yönetim menüsü, sağlamlık, uzaktan güncelleme |
+| C5 | Yönetim menüsü, sağlamlık, sürüm uyarısı (uzaktan güncelleme yok, 2026-11-06) |
 | C6 | Sözleşme v1 → panel projesine teslim |
 
 **Sözleşme sırası (karar 2026-11-05):** önce sözleşme v0, cihaz sahte sunucuya karşı geliştirilir, cihaz
@@ -226,3 +226,7 @@ testi olur.
 | 2026-11-06 | `links2004/WebSockets` 2.7.3 projeye alınır (`firmware/cihaz/lib/WebSockets`, yamalar `PATCHES.md`'de): soket kapansa da tampondaki veri okunur (401 yanıtı, B21). Kopmadan sonra kütüphanenin aynı turda yeniden bağlanması kapatılır. Kapatma kodu yaması (B3) C5'te aynı kopyaya yapılır |
 | 2026-11-06 | Başlık fontları (`barlowsc_b_88/54/40`) yalnız ekranda kullanılan harfleri taşır (kullanıcı kararı: "ekrandaki harfler dışındakileri çıkaralım, yeni bir şey eklenince onlar da eklenir"). Ad ve serbest metin gösteren fontlar tam Türkçe kalır. Kazanç ~70 KB |
 | 2026-11-06 | Bölüm tablosu: `queue` 384 KB → 128 KB (32 blok, ~3.800 okutma; 2 blok hep boş), app0/app1 1,75 → 1,875 MB. Gerekçe (kullanıcı): günde en çok 50 okutma, 1 ay bağlantısızlık ~1.500 okutma. USB ile yazılır, uzaktan güncellemeyle değiştirilemez |
+| 2026-11-06 | **Uzaktan güncelleme (OTA) yok** (kullanıcı kararı). Cihaz bilgisayara USB ile takılır, panelin güncelleme sayfasından tarayıcıyla (Web Serial, ESP Web Tools / esptool-js) yüklenir; yalnız bootloader + bölüm tablosu + program yazılır, tam silme yapılmaz, NVS ve kuyruk korunur (T1 kartta geçti, BULGULAR B38). C5'ten OTA, imza, eski sürüme dönüş ve "Güncelleniyor" ekranı çıkar; "Bakım" ekranı kalır. Sözleşmedeki `otaUpdate` komutu v1'de kaldırılır |
+| 2026-11-06 | Bölüm tablosu tek program kopyası olur (`factory` ~3,75 MB); NVS (0x9000), queue (0x3D0000) ve coredump yerinde kalır |
+| 2026-11-06 | Sürüm gösterimi: yönetim menüsü ve açılış ekranında; panelde her cihazın sürümü. Sunucu en son sürümü bildirir (sözleşmeye yeni alan); cihaz eskiyse bekleme ekranı alt çubuğunda küçük "Güncelleme var", menüde açıklama ("Yeni sürüm X var. Cihazı bilgisayara takıp panelden güncelleyin."), panelde "güncel olmayan cihazlar" listesi. Sonuç ekranlarında uyarı yok. Zorunlu güncellemede (4426) tam ekran "Güncelleme gerekli", okutmalar kuyruğa yazılmaya devam eder |
+| 2026-11-06 | Çalışma sırası (kullanıcı kararı): plandan önce testler (T1 USB yükleme, T2 ikonlar, T3 yazı tipleri, T4 klavye/liste, T5 WiFi tarama, T6 QR, T7 bulanık katman, T8 uzun basma, T9 ekran hızı), plan ölçülmüş sonuçlarla yazılır, tahminle ilerlenmez |

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personel Takip Cihazı - USB Yükleme Testi</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  .uyari { background: #fff4e5; border-left: 4px solid #e08a00; padding: .75rem 1rem; margin: 1rem 0; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }
+  td.sayi { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+</head>
+<body>
+<h1>Personel Takip Cihazı</h1>
+<p>Cihazı USB ile bilgisayara bağlayın ve aşağıdaki düğmeyle yazılımı yükleyin.</p>
+<div class="uyari"><strong>Dikkat:</strong> Silme sorulursa İŞARETLEMEYİN: eşleşme, WiFi ve bekleyen okutmalar silinir.</div>
+
+<esp-web-install-button manifest="manifest.json">
+  <button slot="activate">Cihaza yükle</button>
+  <span slot="unsupported">Bu tarayıcı USB yüklemeyi desteklemiyor (Chrome ya da Edge kullanın)</span>
+  <span slot="not-allowed">Bu sayfa güvenli bağlamda açılmadı. Sayfayı https:// ya da http://localhost adresinden açın.</span>
+</esp-web-install-button>
+
+<h2>Yüklenecek parçalar</h2>
+<p id="surum"></p>
+<table>
+  <thead><tr><th>Dosya</th><th>Adres</th><th>Boyut (bayt)</th></tr></thead>
+  <tbody id="parcalar"><tr><td colspan="3">Yükleniyor...</td></tr></tbody>
+</table>
+
+<script type="module">
+const govde = document.getElementById('parcalar');
+function satir(...h) {
+  const tr = document.createElement('tr');
+  h.forEach((t, i) => { const td = document.createElement('td'); td.textContent = t; if (i === 2) td.className = 'sayi'; tr.appendChild(td); });
+  return tr;
+}
+try {
+  const m = await (await fetch('manifest.json', { cache: 'no-store' })).json();
+  document.getElementById('surum').textContent = `${m.name} - sürüm ${m.version}`;
+  govde.replaceChildren();
+  for (const p of m.builds[0].parts) {
+    let boyut = '?';
+    try {
+      const r = await fetch(p.path, { cache: 'no-store' });
+      boyut = r.ok ? String((await r.arrayBuffer()).byteLength) : `yok (HTTP ${r.status})`;
+    } catch { boyut = 'okunamadı'; }
+    govde.appendChild(satir(p.path, '0x' + p.offset.toString(16), boyut));
+  }
+} catch (e) {
+  govde.replaceChildren(satir('Manifest okunamadı', '', ''));
+}
+</script>
+</body>
+</html>

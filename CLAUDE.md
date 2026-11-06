@@ -17,6 +17,7 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
 | `firmware/cihaz/` | Gerçek cihaz yazılımı (PlatformIO, ortamlar `dev` / `release`) |
 | `firmware/tests/kuyruk-guc-testi/` | Kuyruk güç kesintisi testi (eski platform, `espressif32@7.1.0`) |
 | `firmware/tests/ds3231-testi/` | Bağımsız DS3231 hız testi (RTClib 2.1.4, cihazla aynı platform ve bölüm tablosu) |
+| `firmware/tests/web-yukleme/` | Tarayıcıdan USB yükleme testi (ESP Web Tools 10.4.0; `kopyala.ps1`, `node serve.mjs`, localhost:8090) |
 | `tools/mock-server/` | Sahte sunucu (Node.js 22 + `ws`): `npm start`, `npm run sim`, `npm test` |
 
 ## Mimari (özet)
@@ -34,7 +35,7 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
   erişim onun istek kuyruğundan. `net` görevi (çekirdek 0) WiFi / SNTP / eşleşme / WebSocket.
 - **Kuyruk:** ham flash halkası (`queue` bölümü, 32 × 4 KB, 32 B kayıt, CRC16, "gönderildi" baytı 0xFF→0x00).
   Önce yaz, sonra gönder; silme yalnız boşta (`queue_maintain`). Bölüm tablosu `partitions.csv` (app0/app1 1,875 MB).
-- **Bağlantı:** tek kalıcı WebSocket (443, Bearer token); eşleştirme ve OTA indirme HTTPS. TLS her zaman sertifika
+- **Bağlantı:** tek kalıcı WebSocket (443, Bearer token); eşleştirme HTTPS. Uzaktan güncelleme yok: panelden USB ile tarayıcıdan yükleme (`firmware/tests/web-yukleme`). TLS her zaman sertifika
   paketiyle doğrulanır (paket `NULL` verilirse kütüphane sessizce doğrulamayı kapatır — paketi hep açıkça ver).
   Şifresiz `http`/`ws` yalnız `dev` derlemesinde ve yalnız özel IPv4 adreslerine.
 - **Kurallar:** cihaz iş kararı vermez; kayıt personele bağlı (karta değil); rastgele UID (4 bayt, ilk bayt 0x08)

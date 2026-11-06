@@ -1,0 +1,1 @@
+{"name":"Personel Takip Cihazı","version":"0.2.0","new_install_prompt_erase":true,"builds":[{"chipFamily":"ESP32-S3","parts":[{"path":"bin/bootloader.bin","offset":0},{"path":"bin/partitions.bin","offset":32768},{"path":"bin/firmware.bin","offset":65536}]}]}

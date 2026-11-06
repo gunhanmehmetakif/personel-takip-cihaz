@@ -12,7 +12,8 @@ Son güncelleme: 2026-11-06. Kararlar: `docs/PRD.md` §8. Sözleşme: `docs/ciha
 | C1 Adım A temel (Arduino 3.3.12 + LVGL 9.5) | Bitti, kartta doğrulandı |
 | C1 Adım B ağ, eşleşme, WebSocket, okutma akışı | Bitti, kartta doğrulandı; kalan: uzun süreli bellek testi |
 | Flash yeri açma (C2'den önce) | Sürüyor: fontlar (−70 KB) ve bölüm tablosu bitti, kartta doğrulandı; sırada LVGL |
-| C2 kurulum sihirbazı, C3 sonuç ekranları, C4 QR, C5 yönetim + OTA, C6 sözleşme v1 | Başlamadı |
+| Testler T1-T9 (plan öncesi, PRD §8) | T1 tarayıcıdan USB yükleme geçti (B38); sırada tek kopyalı bölüm tablosu, T2, T3 |
+| C2 kurulum, C3 sonuç ekranları, C4 QR, C5 yönetim + sürüm uyarısı, C6 sözleşme v1 | Başlamadı; plan testlerden sonra |
 
 Kartta doğrulananlar (ayrıntı `docs/arsiv/DURUM-2026-11-06.md`): eşleşme, hello/welcome, kart tanımlama, GİRİŞ/ÇIKIŞ,
 çevrimdışı kuyruk, telefon UID reddi, "Cihazı bul", saatsiz okutma, ilk bağlantı kopması (B15/B16), `reboot`/`unpair`
