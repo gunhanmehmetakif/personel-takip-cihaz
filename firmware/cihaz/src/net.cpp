@@ -176,6 +176,7 @@ static void onWsEvent(WStype_t type, uint8_t *payload, size_t length)
     break;
   case WStype_DISCONNECTED:
     Serial.printf("ws: kopma sebebi \"%.*s\"\n", (int)length, payload ? (const char *)payload : "");
+    if (S.ws) S.ws->setReconnectInterval(0xFFFFFFFFUL); // object is deleted by endAttempt; stop the library reconnecting inside this loop()
     S.down = true;
     S.reason = WD_LOST;
     S.httpCode = 0;

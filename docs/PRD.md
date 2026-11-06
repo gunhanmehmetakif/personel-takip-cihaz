@@ -223,3 +223,4 @@ testi olur.
 | 2026-11-06 | Kapatma kodlarının (4409/4426) cihaza iletilmesi (B3) C5 uzaktan güncelleme aşamasına ertelendi; o zamana kadar "kısa oturumdan sonra 30 sn bekle" kuralı geçerli. Çözüm adayı: kütüphaneyi `lib/` altına alıp küçük yama |
 | 2026-11-06 | Yeniden başlatmadan sonra kilitlenen `Wire1` (B19) yazılımla kurtarılır: `Wire1.begin` öncesi ve PN532 kaybolunca 9 SCL darbesi + STOP, ardından `end`/`begin`; tarama yalnız bilinen adreslere. PN532 RSTPDN'nin bir GPIO'ya bağlanması (lehim) yedek seçenek, yazılım yetmezse |
 | 2026-11-06 | 401 testi (B18): sahte sunucu ret yanıtını düzgün kapatır (`socket.end`), cihaz kopma sebebi metnini loglar |
+| 2026-11-06 | `links2004/WebSockets` 2.7.3 projeye alınır (`firmware/cihaz/lib/WebSockets`, yamalar `PATCHES.md`'de): soket kapansa da tampondaki veri okunur (401 yanıtı, B21). Kopmadan sonra kütüphanenin aynı turda yeniden bağlanması kapatılır. Kapatma kodu yaması (B3) C5'te aynı kopyaya yapılır |

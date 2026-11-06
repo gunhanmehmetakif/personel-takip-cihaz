@@ -28,7 +28,7 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
   (IO9/IO14/IO16, P1 5V); kart üstü NS4168 pinleri IO2/41/42 açılışta OUTPUT LOW. Ayrıntı: PRD §4,
   `C:\Users\MehmetAkif\claude\JC4827W543\CLAUDE.md`.
 - **Platform:** pioarduino `55.03.312-1` (Arduino-ESP32 3.3.12 / IDF 5.5.5), LVGL 9.5.0, Arduino_GFX 1.6.9,
-  `links2004/WebSockets@2.7.3`. Fontlar: Barlow / Barlow Semi Condensed (OFL), `fonts/build_fonts.ps1` ile
+  `links2004/WebSockets` 2.7.3 projede yamalı kopya (`firmware/cihaz/lib/WebSockets`, yamalar `PATCHES.md`). Fontlar: Barlow / Barlow Semi Condensed (OFL), `fonts/build_fonts.ps1` ile
   `lv_font_conv@1.5.3` → `src/fonts/` (Montserrat'ta Türkçe yok).
 - **Görevler:** LVGL yalnız çekirdek 1 / ana döngü. `nfc` görevi (çekirdek 0) `Wire1`'in tek sahibi; DS3231'e
   erişim onun istek kuyruğundan. `net` görevi (çekirdek 0) WiFi / SNTP / eşleşme / WebSocket.
