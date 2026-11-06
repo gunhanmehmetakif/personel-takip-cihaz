@@ -116,6 +116,8 @@ public:
     buf[0] = 0;
     if (_client.ssl) _client.ssl->lastError(buf, cap);
   }
+  // library leaves lastPing at 0 on connect, so the first loop can fake a pong timeout; restart the heartbeat clock here (first ping after PING_MS)
+  void heartbeatArm() { _client.lastPing = millis(); _client.pongReceived = true; _client.pongTimeoutCount = 0; }
 };
 
 static void beginWs(Wsc &ws, const UrlParts &u, const char *token)
@@ -165,6 +167,7 @@ static void onWsEvent(WStype_t type, uint8_t *payload, size_t length)
   switch (type)
   {
   case WStype_CONNECTED:
+    if (S.ws) S.ws->heartbeatArm();
     S.up = true;
     S.upSince = millis();
     s_wifiLostFlag = false;

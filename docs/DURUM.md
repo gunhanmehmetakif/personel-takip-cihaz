@@ -18,14 +18,15 @@ ayrıntılı planı orada yapılacak). Ekran tasarımları (18 ekran): https://c
 | Çevrimdışı kuyruk: ham flash halkası + güç kesintisi testi (30/30) | Bitti — `firmware/tests/kuyruk-guc-testi` |
 | C0 sahte sunucu `tools/mock-server` (57 sözleşme testi) | Bitti |
 | C1 Adım A: yeni temel (Arduino 3.3.12 + LVGL 9.5), sürücüler, Türkçe fontlar | Bitti, kartta doğrulandı |
-| C1 Adım B: ağ, eşleşme, WebSocket oturumu, okutma akışı | **Büyük ölçüde bitti, commit edilmedi** (aşağıda) |
+| C1 Adım B: ağ, eşleşme, WebSocket oturumu, okutma akışı | Büyük ölçüde bitti, commit'li (`6a213db`); kalanlar aşağıda |
 | C2 kurulum sihirbazı (ekrandan WiFi + eşleştirme) | Başlamadı |
 | C3 sonuç ekranlarının tasarıma göre son hali | Başlamadı (Adım B'de basit sürümü var) |
 | C4 QR, C5 yönetim menüsü + uzaktan güncelleme, C6 sözleşme v1 → panel | Başlamadı |
 
-Commit'ler: `930e53f` (plan + kuyruk testi), `abf8c54` (C0), `d57fe1b` (C1 Adım A).
+Commit'ler: `930e53f` (plan + kuyruk testi), `abf8c54` (C0), `d57fe1b` (C1 Adım A), `6a213db` (C1 Adım B + DS3231
+kapatma).
 
-## Yarım kalan iş: C1 Adım B (`firmware/cihaz`, commit edilmedi)
+## Yarım kalan iş: C1 Adım B kalanları (`firmware/cihaz`)
 
 Kod: `net` (çekirdek 0'da WiFi/SNTP/eşleşme/WebSocket görevi), `session` (protokol, önce-yaz okutma akışı, kuyruk
 boşaltma, komutlar, report), `ui` (durum çubuğu, saat, sonuç ekranları, tanımlama ekranı), `cli` (seri komutlar),
@@ -43,6 +44,10 @@ kapatıldı (`USE_RTC=0`, modül %3,2 hızlı, BULGULAR B11/B12; bağımsız tes
 okutma açılış süresinden doğru hesaplanıyor, saat bilinirken çevrimdışı okutma doğru, saat alınmadan yeniden açılışta
 `timeUnknown` → `rejected` (B14).
 
+**2026-11-06 (üçüncü oturum):** açılışta ilk bağlantının kopması (B15) giderildi: sebep kütüphanenin heartbeat
+başlangıç hatası (B16), `net.cpp` `Wsc::heartbeatArm` bağlantı kurulunca zamanlayıcıyı baştan başlatıyor. Kartta 5
+yeniden başlatmada bağlantı hep ilk denemede kaldı (10-15 sn aralığı dahil). Kapatma kodları (B3) C5'e ertelendi (PRD §8).
+
 **Henüz denenmeyen:** `wsstest` ile wss + sertifika paketi (ve kötü sertifikada temiz hata), "Eşleşmeyi kaldır",
 "Yeniden başlat", 401 ile reddetme, uzun süreli kararlılık (bellek sızıntısı).
 
@@ -59,24 +64,22 @@ okutma açılış süresinden doğru hesaplanıyor, saat bilinirken çevrimdış
 - Sahte sunucu verisi (cihaz bununla eşleşik): `C:\Users\MEHMET~2\AppData\Local\Temp\claude\63071d244973b159\dfe96c8e-93a1-41cf-a06f-dea8d17c6f7e\scratchpad\mock-data-cihaz.json`.
   Başlatma (PowerShell, `tools/mock-server` içinde): `$env:DATA_FILE = "<bu yol>"; npm start`. Dosya yoksa yeni
   veriyle başlat ve cihazı `pair` ile yeniden eşleştir.
-- Aynı klasörde yardımcı betikler (geçici, repoda değil): `serlog.py` (port kopunca yeniden bağlanan seri log:
+- Bu oturumun klasöründe (`...\87d734a1-89ed-4f1d-bf23-6f4fb23de58d\scratchpad`): `mock-data-cihaz.json` (önceki
+  dosyanın kopyası, cihaz bununla eşleşik), `serlog.py`, `resettest.py` (kartı seri porttan N kez yeniden başlatıp
+  log toplar: `python -I resettest.py COM11 <dosya> <tur> <sn>`; RTS'den sonra DTR de yazılmalı, yoksa reset olmaz).
+- Önceki oturum klasöründe yardımcı betikler (geçici, repoda değil): `serlog.py` (port kopunca yeniden bağlanan seri log:
   `python -I serlog.py COM11 <dosya> <sn>`), `rtctest.py` + `rtcan.py` (DS3231 hız ölçümü, `ds3231-testi` ile).
 - Kartta şu an cihaz yazılımı (`dev`, `USE_RTC=0`) yüklü. `ds3231-testi` yüklenirse sonra cihaz yazılımı yeniden
   yüklenmeli (`pio run -e dev -t upload`); bölüm tablosu aynı olduğu için NVS/eşleşme/kuyruk korunuyor.
 
 ## Sıradaki adımlar (sırayla)
 
-1. **Adım B kalanı:** B1 ve B2 kapandı (2026-11-06). Adım B commit'i kapanışta kullanıcıya önerildi; atılmadıysa
-   önce o (gizli bilgi taraması + kullanıcı onayı). Sonra **ilk iş:** `arastirmaci`'yı şu soruyla çalıştır:
-   "Açılışta ilk WebSocket bağlantısında `ws: kapandi` olayı neden `ws: baglandi`'dan önce geliyor ve oturum 2 ms'de
-   kopuyor?" Bakılacak: `net.cpp` (WebSocket olay işleyicisi, bağlanma zamanlaması WiFi bağlanır bağlanmaz mı,
-   `begin` / `loop` çağrı sırası), `.pio/libdeps/dev/WebSockets` içinde `WebSocketsClient` bağlantı/kapanma olayları,
-   sahte sunucu tarafında aynı anın logu. Log örneği BULGULAR B15. Rapora göre karar → `gelistirici` → kartta deneme.
-   Ardından kalan testler ("henüz denenmeyen").
+1. **Adım B kalanı:** B1, B2, B15 kapandı. B15 düzeltmesi + doküman commit'i kullanıcı onayı bekliyor olabilir
+   (`git status`). Sonra "henüz denenmeyen" testler (eşleşmeyi kaldır, yeniden başlat, 401, `wsstest`, uzun süre).
 2. **Flash yeri (%91,4 dolu, 157 KB boş) — C2'den önce çözülmeli:** önce `esp-idf-size` ile neyin yer kapladığını
    ölç; sonra sertifika paketini yalnız Let's Encrypt köklerine (ISRG Root X1/X2) indir, fontları sıkıştır
    (`LV_USE_FONT_COMPRESSED`), gerekirse bölüm tablosunu yeniden dengele. Plan kullanıcıya sunulup onaylanacak.
-3. **Kapatma kodları:** `arduinoWebSockets` gelen close kodunu uygulamaya iletmiyor → 4409/4426 ayırt edilemiyor
+3. **Kapatma kodları (C5'e ertelendi, karar 2026-11-06):** `arduinoWebSockets` gelen close kodunu uygulamaya iletmiyor → 4409/4426 ayırt edilemiyor
    (şimdilik "10 sn'den kısa oturumdan sonra 30 sn bekle"). Doğru çözüm: kütüphaneyi `lib/` altına alıp `WSop_close`
    dalında kodu iletecek küçük yama. Onay gerekli.
 4. C2 kurulum sihirbazı (tasarımdaki WiFi seçimi, şifre klavyesi, eşleştirme kodu ekranları).
@@ -108,8 +111,6 @@ eşleşmemiş cihazda okutma kuyruğa yazılmaz; `hello.capabilities` şimdilik 
 
 - **DS3231 modülü arızalı** (%3,2 hızlı, kararsız): saat kaynağı olarak kapalı (`USE_RTC=0`). Saat alınmadan
   elektrik kesilirse o açılışın okutmaları `timeUnknown` gider. Sağlam modül alınırsa yeniden açılabilir (PRD §8).
-- **Açılışta ilk WebSocket bağlantısı hemen kopuyor** (B15): `kapandi` olayı `baglandi`'dan önce, oturum 2 ms,
-  ardından 30 sn bekleme. Daha önce görülen "ilk bağlanışta 1006 kopması" ile aynı olabilir.
 - Flash %91,4 dolu (yukarıda).
 - Barlow'da `→` yok; tasarımdaki oklar başka biçimde çizilecek.
 - Büyük Türkçe büyük harflerde İ noktası ve Ş çengeli büyük harf yüksekliğinin dışına taşar: kutular fontun satır
