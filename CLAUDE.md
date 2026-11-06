@@ -32,8 +32,8 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
   `lv_font_conv@1.5.3` → `src/fonts/` (Montserrat'ta Türkçe yok).
 - **Görevler:** LVGL yalnız çekirdek 1 / ana döngü. `nfc` görevi (çekirdek 0) `Wire1`'in tek sahibi; DS3231'e
   erişim onun istek kuyruğundan. `net` görevi (çekirdek 0) WiFi / SNTP / eşleşme / WebSocket.
-- **Kuyruk:** ham flash halkası (`queue` bölümü, 96 × 4 KB, 32 B kayıt, CRC16, "gönderildi" baytı 0xFF→0x00).
-  Önce yaz, sonra gönder; silme yalnız boşta (`queue_maintain`). Bölüm tablosu `partitions.csv` (app0/app1 1,75 MB).
+- **Kuyruk:** ham flash halkası (`queue` bölümü, 32 × 4 KB, 32 B kayıt, CRC16, "gönderildi" baytı 0xFF→0x00).
+  Önce yaz, sonra gönder; silme yalnız boşta (`queue_maintain`). Bölüm tablosu `partitions.csv` (app0/app1 1,875 MB).
 - **Bağlantı:** tek kalıcı WebSocket (443, Bearer token); eşleştirme ve OTA indirme HTTPS. TLS her zaman sertifika
   paketiyle doğrulanır (paket `NULL` verilirse kütüphane sessizce doğrulamayı kapatır — paketi hep açıkça ver).
   Şifresiz `http`/`ws` yalnız `dev` derlemesinde ve yalnız özel IPv4 adreslerine.

@@ -133,7 +133,7 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
 - Açılışta saat henüz alınamadıysa okutma, açılış numarası + açılıştan beri geçen süre ile saklanır; saat
   alınınca gerçek zaman hesaplanır.
 - **Kuyruk biçimi: ham flash halkası (karar 2026-11-05, test geçti):** dosya sistemi yok; `queue` bölümü
-  (384 KB = 96 × 4 KB blok) doğrudan kullanılır. Kod: `firmware/tests/kuyruk-guc-testi/src/queue.*`.
+  (128 KB = 32 × 4 KB blok; 2026-11-06'ya kadar 384 KB) doğrudan kullanılır. Kod: `firmware/tests/kuyruk-guc-testi/src/queue.*`.
   - Blok = 32 B başlık (imza, sıra no, CRC32) + 127 × 32 B kayıt. Kayıt CRC16'lı; önceden silinmiş boş yere tek
     yazmayla eklenir.
   - "Gönderildi" işareti: kaydın ilk baytı 0xFF → 0x00 (silmeden yazılabilir). Ayrı imleç dosyası yok.
@@ -141,7 +141,7 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
     hazır tutulur. Okutma anında silme beklenmez. Gönderilmemiş kayıt hiçbir zaman silinmez; halka dolarsa yeni
     okutma reddedilir ve yönetim ekranında uyarı çıkar.
   - Açılışta yarım kalmış son kayıt "ölü" işaretlenip atlanır (ekranda onaylanmamıştı), diğerlerine dokunulmaz.
-  - Kapasite ~12.000 okutma; günde 40 okutmayla her blok ~290 günde bir silinir.
+  - Kapasite ~3.800 okutma (30 blok × 127); günde 50 okutmayla ~76 gün, her blok ~80 günde bir silinir.
   - Silme anı: blok silme (en kötü ~9 ms) yalnız cihaz boştayken yapılır: sonuç ekranı açık değilken, okuyucuda
     kart yokken, sunucu cevabı beklenmiyorken. Bu kadar kısa süre için "bakımda" ekranı gösterilmez; bekleyen
     kart hemen ardından okunur. Uzun işlerde (uzaktan güncelleme, ilk açılışta kuyruk bölümünü silme) tam ekran
@@ -153,8 +153,8 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
   0,27 ms, en kötü 0,55 ms; tek kayıt işaretleme en kötü 2,1 ms; blok silme en kötü 8,7 ms; dolu halkada açılış
   kontrolü 186 ms. Not: kesintiler tesadüfen hiç yazmanın ortasına denk gelmedi (yarım kayıt yolu sahada denenmedi,
   kodda var).
-- **Flash bölümleri (4 MB):** nvs 20 KB, otadata 8 KB, app0 + app1 1,75 MB'lık iki kopya (uzaktan güncelleme),
-  queue 384 KB (tip data, alt tip 0x40), coredump 64 KB.
+- **Flash bölümleri (4 MB):** nvs 20 KB, otadata 8 KB, app0 + app1 1,875 MB'lık iki kopya (uzaktan güncelleme),
+  queue 128 KB (tip data, alt tip 0x40), coredump 64 KB.
 
 ### 6.4.1 Rastgele kimlikli kartlar
 
@@ -224,3 +224,5 @@ testi olur.
 | 2026-11-06 | Yeniden başlatmadan sonra kilitlenen `Wire1` (B19) yazılımla kurtarılır: `Wire1.begin` öncesi ve PN532 kaybolunca 9 SCL darbesi + STOP, ardından `end`/`begin`; tarama yalnız bilinen adreslere. PN532 RSTPDN'nin bir GPIO'ya bağlanması (lehim) yedek seçenek, yazılım yetmezse |
 | 2026-11-06 | 401 testi (B18): sahte sunucu ret yanıtını düzgün kapatır (`socket.end`), cihaz kopma sebebi metnini loglar |
 | 2026-11-06 | `links2004/WebSockets` 2.7.3 projeye alınır (`firmware/cihaz/lib/WebSockets`, yamalar `PATCHES.md`'de): soket kapansa da tampondaki veri okunur (401 yanıtı, B21). Kopmadan sonra kütüphanenin aynı turda yeniden bağlanması kapatılır. Kapatma kodu yaması (B3) C5'te aynı kopyaya yapılır |
+| 2026-11-06 | Başlık fontları (`barlowsc_b_88/54/40`) yalnız ekranda kullanılan harfleri taşır (kullanıcı kararı: "ekrandaki harfler dışındakileri çıkaralım, yeni bir şey eklenince onlar da eklenir"). Ad ve serbest metin gösteren fontlar tam Türkçe kalır. Kazanç ~70 KB |
+| 2026-11-06 | Bölüm tablosu: `queue` 384 KB → 128 KB (32 blok, ~3.800 okutma; 2 blok hep boş), app0/app1 1,75 → 1,875 MB. Gerekçe (kullanıcı): günde en çok 50 okutma, 1 ay bağlantısızlık ~1.500 okutma. USB ile yazılır, uzaktan güncellemeyle değiştirilemez |
