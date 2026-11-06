@@ -153,7 +153,7 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
   0,27 ms, en kötü 0,55 ms; tek kayıt işaretleme en kötü 2,1 ms; blok silme en kötü 8,7 ms; dolu halkada açılış
   kontrolü 186 ms. Not: kesintiler tesadüfen hiç yazmanın ortasına denk gelmedi (yarım kayıt yolu sahada denenmedi,
   kodda var).
-- **Flash bölümleri (4 MB):** nvs 20 KB, otadata 8 KB, app0 + app1 1,875 MB'lık iki kopya (uzaktan güncelleme),
+- **Flash bölümleri (4 MB):** nvs 20 KB, `factory` program 3,75 MB (tek kopya, 2026-11-06; OTA yok),
   queue 128 KB (tip data, alt tip 0x40), coredump 64 KB.
 
 ### 6.4.1 Rastgele kimlikli kartlar
