@@ -12,7 +12,8 @@ Son güncelleme: 2026-11-06. Kararlar: `docs/PRD.md` §8. Sözleşme: `docs/ciha
 | C1 Adım A temel (Arduino 3.3.12 + LVGL 9.5) | Bitti, kartta doğrulandı |
 | C1 Adım B ağ, eşleşme, WebSocket, okutma akışı | Bitti, kartta doğrulandı; kalan: uzun süreli bellek testi |
 | Flash yeri açma (C2'den önce) | Sürüyor: fontlar (−70 KB) ve bölüm tablosu bitti, kartta doğrulandı; sırada LVGL |
-| Testler T1-T9 (plan öncesi, PRD §8) | T1, T2, T3, T9 bitti (B38-B42); ekran dalgalanması çözüldü (B41, cihazda); sırada T4-T8 |
+| Testler T1-T9 | Bitti (B36-B43); ekran dalgalanması cihazda çözüldü (B41) |
+| Plan (`docs/PLAN.md`, 2026-11-07) | Onaylandı; sırada Adım 0 tasarım tamamlama |
 | C2 kurulum, C3 sonuç ekranları, C4 QR, C5 yönetim + sürüm uyarısı, C6 sözleşme v1 | Başlamadı; plan testlerden sonra |
 
 Kartta doğrulananlar (ayrıntı `docs/arsiv/DURUM-2026-11-06.md`): eşleşme, hello/welcome, kart tanımlama, GİRİŞ/ÇIKIŞ,
@@ -21,14 +22,13 @@ Kartta doğrulananlar (ayrıntı `docs/arsiv/DURUM-2026-11-06.md`): eşleşme, h
 Denenmeyen: uzun süreli kararlılık (B28), sertifika ad uyuşmazlığı (gerçek panelle), "eşleşme gerekli" ekranı.
 Kartta yeni bölüm tablolu `dev` yazılımı yüklü, sahte sunucuyla eşleşik.
 
-## Sıradaki adımlar
+## Sıradaki adımlar (`docs/PLAN.md`)
 
-1. **Flash Adım 2 LVGL** (~60-80 KB): 2a kullanılmayan widget/grid/image; 2b blend/tema/`DRAW_SW_COMPLEX` görsel testle.
-2. **Flash Adım 3 sertifika paketi** (~65 KB, B29/B33): kendi paketi (X1 + X2 (+ YR/YE) + yedek). Panelin CA'sı
-   kullanıcıdan bekleniyor. GFX `LITTLE_FOOT_PRINT` şimdilik yok.
-3. Uzun süreli bellek testi (prizde, kapak açık, 2 saat `serlog.py`, B28).
-4. Küçük işler: `nfc.cpp` "kurtarilamaz" logu yalnız değişince; B24; kapatma kodları C5'te (B3).
-5. C2 → C6.
+1. **Adım 0 tasarım tamamlama** (tasarım sayfası): eksik ekranlar PLAN'da listeli; kullanıcı onayı.
+2. Adım 1 ortak altyapı → 2 C3 → 3 C2 → 4 C4 → 5 C5 → 6 dayanıklılık → 7 C6.
+3. Küçük işler (uygun adımda): `nfc.cpp` "kurtarilamaz" logu yalnız değişince; B24; kapatma kodları C5'te (B3);
+   sertifika ad uyuşmazlığı testi gerçek panelle. Flash artık sorun değil: LVGL budama ve sertifika paketi
+   küçültme gerekmiyor (OTA yok, 2026-11-06).
 
 ## Açık konular
 

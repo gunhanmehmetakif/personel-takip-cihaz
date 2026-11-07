@@ -2,7 +2,9 @@
 #pragma once
 #include <lvgl.h>
 
-#define SCREEN_COUNT 9
+#define SCREEN_COUNT 15
+// Screens from this index on (T4-T8) do not advance on tap; they have their own "Sonraki" button.
+#define FIRST_TEST_SCREEN 9
 
 struct ScreenInfo
 {

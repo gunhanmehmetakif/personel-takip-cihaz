@@ -27,6 +27,16 @@ Renk ayarı ekranı (panel renklerini cihazda ayarlamak için):
 - `lv_mem` yok: LVGL `LV_STDLIB_CLIB` (cihazla aynı), `lv_mem_monitor` boş döner; heap_caps kullanılır.
 - Flash maliyeti: iki ortamın derleme boyutları; tüm fontlar `fonttable.cpp` ile bağlanır.
 
+Etkileşim testleri (ekran 10-15, dokununca geçmez; sağ üstte "Sonraki"): 10 T4a Klavye (Türkçe `lv_keyboard`, şifre kutusu),
+11 T4b Liste (15 sahte ağ), 12 T5 WiFi tarama (gerçek, bağlanmaz), 13 T6 QR (145/162/180), 14 T7 Bulanık QR (blur + sade örtü), 15 T8 Uzun basma.
+    tus: 'a' 18.4 ms                (basma -> kare panelde; Bağlan'da yalnız `baglan: uzunluk N`)
+    kaydirma: 21 kare/sn ort 38 ms  (kaydırırken her 500 ms; T4b ve T5 listesi)
+    tarama: 2.3 s, 12 ag, gizli 1, fontta olmayan karakterli 0   (SSID seriye yazılmaz)
+    qr: 162 px, 33 modul, 4 px/modul, uret 3.1 ms, cizim 12.0 ms (px = gerçek kutu; "20 sn'de bir yenile" window'u artırır)
+    bulanik: a (LVGL blur) cizim 12.3 ms / bulanik: b (sade orte) cizim 8.0 ms
+    uzunbas: basarili 3, kisa 5, kaydi 2   (3 sn zamanlayıcıyla sayılır, 20 px kayarsa iptal)
+- Süreler `tests.cpp`'te ölçülür (RENDER_START -> flush bitti); `lv_conf.h`: `LV_USE_QRCODE 1`. Dokunma okuma gecikmesi (<= 15 ms) dahil değil.
+
 Cihaz yazılımına dönüş: `cd ..\..\cihaz` sonra `pio run -e dev -t upload` (aynı bölüm tablosu, NVS korunur).
 
 Titreşim denemesi: QSPI hızı `PLATFORMIO_BUILD_FLAGS="-DEKRAN_QSPI_HZ=20000000" pio run -e svgsiz -t upload` (varsayılan 32 MHz).

@@ -33,6 +33,10 @@
 #define LV_USE_FONT_COMPRESSED 0
 #define LV_FONT_MONTSERRAT_14 0
 
+// QR code widget for T6 / T7: default 0 (lv_conf_internal.h:3213-3218); needs LV_USE_CANVAS (default 1, :2363-2375)
+// and LV_DRAW_SW_SUPPORT_I1 (default 1, :535-543). KEYBOARD (:2435-2445), TEXTAREA (:2676-2686), LIST (:2514-2524)
+// and ARC (:2228-2238) are already on by default.
+#define LV_USE_QRCODE 1
 // A8 images (icon path B): software renderer support (default 1 in lv_conf_internal.h:524-532, kept explicit).
 #define LV_DRAW_SW_SUPPORT_A8 1
 

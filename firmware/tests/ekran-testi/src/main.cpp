@@ -12,6 +12,7 @@
 #include "screens.h"
 #include "fonts/fonts.h"
 #include "palette.h"
+#include "tests.h"
 
 // ThorVG (env "tam") draws on the loop task's stack.
 SET_LOOP_TASK_STACK_SIZE(32 * 1024)
@@ -35,7 +36,7 @@ void screen_request_next()
 
 static void on_click(lv_event_t *)
 {
-  if (s_cur == 0) return; // Renk ayari has its own "Sonraki" button
+  if (s_cur == 0 || s_cur >= FIRST_TEST_SCREEN) return; // these screens have their own "Sonraki" button
   s_next = true; // handled in loop(): the pressed object must not be deleted from inside its own event
 }
 
@@ -225,6 +226,7 @@ void setup()
 #else
   Serial.println("isik: PWM yok, arka isik duz acik");
 #endif
+  tests_init();
   make_tag();
   lv_indev_add_event_cb(lv_indev_get_next(NULL), on_click, LV_EVENT_CLICKED, NULL);
 
@@ -245,6 +247,7 @@ void setup()
 void loop()
 {
   uint32_t wait = board_poll();
+  tests_frame_done();
   poll_serial();
   int g = screen_take_gamma();
   if (g >= 0) gamma_apply((uint8_t)g); // outside board_poll(), as board_write_reg() requires

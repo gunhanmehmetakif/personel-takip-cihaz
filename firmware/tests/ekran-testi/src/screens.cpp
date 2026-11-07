@@ -4,6 +4,7 @@
 #include "fonts/fonts.h"
 #include "icons/icons.h"
 #include "palette.h"
+#include "tests.h"
 #include <stdio.h>
 
 const ScreenInfo SCREENS[SCREEN_COUNT] = {
@@ -16,6 +17,12 @@ const ScreenInfo SCREENS[SCREEN_COUNT] = {
     {"Kaydedildi", "Kaydedildi"},
     {"Bekleme", "Bekleme"},
     {"KartTanimlama", "Kart tanımlama"},
+    {"T4Klavye", "T4a Klavye"},
+    {"T4Liste", "T4b Liste"},
+    {"T5Wifi", "T5 WiFi tarama"},
+    {"T6QR", "T6 QR"},
+    {"T7Bulanik", "T7 Bulanık QR"},
+    {"T8UzunBasma", "T8 Uzun basma"},
 };
 
 #define COL(h) lv_color_hex(h)
@@ -610,6 +617,12 @@ lv_obj_t *screen_build(int idx)
     case 5: return build_giris();
     case 6: return build_kaydedildi();
     case 7: return build_bekleme();
-    default: return build_kart_tanimlama();
+    case 8: return build_kart_tanimlama();
+    case 9: return build_t4_klavye();
+    case 10: return build_t4_liste();
+    case 11: return build_t5_wifi();
+    case 12: return build_t6_qr();
+    case 13: return build_t7_bulanik();
+    default: return build_t8_uzunbas();
   }
 }
