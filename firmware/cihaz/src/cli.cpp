@@ -34,7 +34,7 @@ static void help()
 #ifdef DEV_ALLOW_PLAINTEXT_LAN
   Serial.println("komutlar: wifi <ssid> | server <url> | pair <8 hane> | unpair | status | wsstest <wss url>");
   Serial.println("          a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
-  Serial.println("          admin ac | admin pin|pinyanlis|menu|onay|yeniden (sahte kancalar)");
+  Serial.println("          admin ac | admin pin|pinyanlis|menu|onay|yeniden|sifirla (sahte kancalar)");
   Serial.println("          mem | ui open|close enroll|result|identify|setup|wifi|pair|server | vitrin [1|2|3|kapat] | tampon <satir> <1|2> (yalniz dev)");
 #else
   Serial.println("komutlar: status | a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
@@ -87,9 +87,10 @@ static void cmd_admin(const char *arg)
 {
   if (strcmp(arg, "ac") == 0) admin_open();
   else if (!strcmp(arg, "pin") || !strcmp(arg, "pinyanlis") || !strcmp(arg, "menu") || !strcmp(arg, "onay") ||
-           !strcmp(arg, "yeniden"))
+           !strcmp(arg, "yeniden") ||
+           !strcmp(arg, "sifirla"))
     admin_demo(arg);
-  else Serial.println("admin: HATA, ornek: admin ac | admin pin | pinyanlis | menu | onay | yeniden");
+  else Serial.println("admin: HATA, ornek: admin ac | admin pin | pinyanlis | menu | onay | yeniden | sifirla");
 }
 
 static void cmd_ui(const char *arg)

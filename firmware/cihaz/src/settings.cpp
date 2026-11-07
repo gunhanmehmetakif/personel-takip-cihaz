@@ -110,6 +110,15 @@ void settings_clear_pairing()
   p.end();
 }
 
+bool settings_clear_all()
+{
+  Preferences p;
+  bool ok = p.begin(NS, false) && p.clear();
+  p.end();
+  defaults();
+  return ok;
+}
+
 void settings_save_state()
 {
   Preferences p;

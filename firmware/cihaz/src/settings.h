@@ -44,3 +44,4 @@ void settings_save_server();
 void settings_save_pairing();
 void settings_clear_pairing(); // forgets token/qrSecret/state; keeps WiFi and server
 void settings_save_state();
+bool settings_clear_all(); // factory reset: wipes the whole NVS namespace and returns g_set to defaults

@@ -17,6 +17,7 @@
 #define PERSIST_DELAY_MS 2000 // slider moves are merged into one NVS write
 #define RESTART_DELAY_MS 400
 #define RESTART_IDLE_MAX_MS 3000 // wait this long at most for the session to go idle
+#define RESET_WS_CLOSE_MS 300
 #define WRONG_PER_STEP 5
 
 static const uint32_t LOCK_STEP_MS[] = {30000, 60000, 120000, 300000};
@@ -28,6 +29,9 @@ static bool s_dirty;
 static uint32_t s_persistAt;
 static uint32_t s_restartAt;
 static bool s_restartPending;
+static uint8_t s_resetStage; // 0 = none, 1 = waiting for idle, 2 = socket closing
+static uint32_t s_resetAt;
+static uint32_t s_resetStart;
 
 // base64url -> bytes; returns the decoded length, 0 on any error.
 static size_t b64url_decode(const char *in, uint8_t *out, size_t cap)
@@ -138,6 +142,11 @@ static void action(AdminAction a)
     session_unpair_user();
     setup_open(SETUP_PAIR);
     break;
+  case ADMIN_FACTORY_RESET:
+    Serial.println("yonetim: cihaz sifirlama isteniyor");
+    s_resetStage = 1;
+    s_resetStart = millis();
+    break;
   case ADMIN_CLOSE: break;
   }
 }
@@ -184,10 +193,36 @@ static const AdminHooks s_hooks = {
 
 void admin_glue_begin() { admin_begin(s_hooks); }
 
+static void factory_reset_tick(uint32_t now)
+{
+  if (s_resetStage == 1)
+  {
+    if (!session_idle() && (int32_t)(now - s_resetStart) < RESTART_IDLE_MAX_MS) return;
+    net_ws_stop();
+    s_resetAt = now + RESET_WS_CLOSE_MS;
+    s_resetStage = 2;
+    return;
+  }
+  if ((int32_t)(now - s_resetAt) < 0) return;
+  s_resetStage = 0;
+  s_dirty = false;
+  s_restartPending = false;
+  bool cfgOk = settings_clear_all();
+  bool qOk = queue_erase_all();
+  Serial.printf("yonetim: sifirlandi (ayarlar=%d kuyruk=%d), yeniden baslatiliyor\n", cfgOk, qOk);
+  Serial.flush();
+  ESP.restart();
+}
+
 void admin_glue_tick()
 {
   admin_tick();
   uint32_t now = millis();
+  if (s_resetStage)
+  {
+    factory_reset_tick(now);
+    return;
+  }
   if (s_dirty && (int32_t)(now - s_persistAt) >= 0) persist_now();
   if (s_restartPending && (int32_t)(now - s_restartAt) >= 0 &&
       (session_idle() || (int32_t)(now - s_restartAt) >= RESTART_IDLE_MAX_MS))

@@ -580,17 +580,22 @@ static void result_build(lv_obj_t *root, const ResultView &v)
   lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
   flex(root, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
   lv_obj_set_style_pad_hor(root, 26, 0);
-  lv_obj_set_style_pad_top(root, isIO ? 22 : 24, 0);
   lv_obj_set_style_pad_row(root, 0, 0);
 
   // Header: title left, round icon right. A title that does not fit drops to the 40 px font.
-  lv_obj_t *hdr = plain(root);
-  lv_obj_set_size(hdr, innerW, r.hdrH);
-  lv_obj_add_flag(hdr, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-  flex(hdr, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER);
   const lv_font_t *tf = r.titleFont;
   int titleSpace = innerW - r.discD - 12;
   if (tf == &lv_font_sc700_54 && textWidth(r.title, tf) + 6 > titleSpace) tf = &lv_font_sc700_40;
+  // The header is never shorter than the title's line box (Ş cedilla / İ dot would be clipped); the
+  // extra height is taken from the top padding and a negative bottom margin so the layout stays put.
+  int hdrH = r.hdrH > tf->line_height ? r.hdrH : tf->line_height;
+  int extra = hdrH - r.hdrH;
+  lv_obj_set_style_pad_top(root, (isIO ? 22 : 24) - extra / 2, 0);
+  lv_obj_t *hdr = plain(root);
+  lv_obj_set_size(hdr, innerW, hdrH);
+  lv_obj_set_style_margin_bottom(hdr, -(extra - extra / 2), 0);
+  lv_obj_add_flag(hdr, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+  flex(hdr, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER);
   lv_obj_t *tl = label(hdr, tf, r.ink, r.title);
   lv_obj_set_style_text_letter_space(tl, 1, 0);
   lv_obj_t *dc = disc(hdr, r.discD, r.disc);

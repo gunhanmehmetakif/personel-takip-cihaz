@@ -18,6 +18,7 @@ enum AdminAction : uint8_t
   ADMIN_SERVER,  // open the server address page of the setup flow
   ADMIN_RESTART, // confirmed in the dialog
   ADMIN_UNPAIR,  // confirmed in the dialog
+  ADMIN_FACTORY_RESET, // confirmed in the dialog
   ADMIN_CLOSE,   // closed by the user (Kapat / Iptal) or by the 60 s idle timeout
 };
 
@@ -54,5 +55,5 @@ void admin_close();
 bool admin_active();
 void admin_tick(); // main loop: long-press progress, lockout countdown, info refresh, idle timeout
 
-// Dev: "pin", "pinyanlis", "menu", "onay", "yeniden" (fake hooks, no effect on the device). Empty in release.
+// Dev: "pin", "pinyanlis", "menu", "onay", "yeniden", "sifirla" (fake hooks, no effect on the device). Empty in release.
 void admin_demo(const char *what);

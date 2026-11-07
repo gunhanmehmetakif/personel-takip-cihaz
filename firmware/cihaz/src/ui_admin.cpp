@@ -40,6 +40,7 @@ enum ConfirmKind : uint8_t
 {
   CF_RESTART,
   CF_UNPAIR,
+  CF_RESET,
 };
 
 // ---- state --------------------------------------------------------------------------------------
@@ -451,7 +452,7 @@ static void on_confirm_no(lv_event_t *) { screens_close(SCR_CONFIRM); }
 
 static void on_confirm_yes(lv_event_t *)
 {
-  AdminAction a = s_confirmKind == CF_RESTART ? ADMIN_RESTART : ADMIN_UNPAIR;
+  AdminAction a = s_confirmKind == CF_RESTART ? ADMIN_RESTART : (s_confirmKind == CF_RESET ? ADMIN_FACTORY_RESET : ADMIN_UNPAIR);
   close_all(false);
   do_action(a);
 }
@@ -459,6 +460,7 @@ static void on_confirm_yes(lv_event_t *)
 static void build_confirm(lv_obj_t *root)
 {
   bool restart = s_confirmKind == CF_RESTART;
+  bool reset = s_confirmKind == CF_RESET;
   lv_obj_set_style_bg_color(root, lv_color_hex(0x060E0B), 0);
   lv_obj_set_style_bg_opa(root, (lv_opa_t)184, 0); // 72 %
 
@@ -472,8 +474,20 @@ static void build_confirm(lv_obj_t *root)
   lv_obj_center(dlg);
 
   const int inner = 380 - 36 - 4;
-  para(dlg, &lv_font_b600_20, pal::TEXT, restart ? T_ADMIN_RESTART_TITLE : T_ADMIN_UNPAIR_TITLE, inner);
-  para(dlg, &lv_font_b400_15, pal::TEXT_SECONDARY, restart ? T_ADMIN_RESTART_TEXT : T_ADMIN_UNPAIR_TEXT, inner);
+  para(dlg, &lv_font_b600_20, pal::TEXT, restart ? T_ADMIN_RESTART_TITLE : (reset ? T_ADMIN_RESET_TITLE : T_ADMIN_UNPAIR_TITLE), inner);
+  para(dlg, &lv_font_b400_15, pal::TEXT_SECONDARY, restart ? T_ADMIN_RESTART_TEXT : (reset ? T_ADMIN_RESET_TEXT : T_ADMIN_UNPAIR_TEXT), inner);
+  if (reset)
+  {
+    AdminInfo in;
+    memset(&in, 0, sizeof(in));
+    if (s_h->info) s_h->info(in);
+    if (in.pending > 0)
+    {
+      char w[64];
+      snprintf(w, sizeof(w), T_ADMIN_RESET_PENDING_FMT, (unsigned)in.pending);
+      para(dlg, &lv_font_b600_15, pal::ERROR_TEXT, w, inner);
+    }
+  }
 
   lv_obj_t *row = plain(dlg);
   lv_obj_set_size(row, inner, 44);
@@ -493,7 +507,7 @@ static void build_confirm(lv_obj_t *root)
   lv_obj_set_style_pad_hor(yes, 16, 0);
   lv_obj_set_style_bg_color(yes, lv_color_hex(color), 0);
   lv_obj_set_style_bg_color(yes, lv_color_lighten(lv_color_hex(color), LV_OPA_20), LV_STATE_PRESSED);
-  label(yes, &lv_font_b700_16, pal::ON_COLOR, restart ? T_ADMIN_RESTART_YES : T_ADMIN_UNPAIR_YES);
+  label(yes, &lv_font_b700_16, pal::ON_COLOR, restart ? T_ADMIN_RESTART_YES : (reset ? T_ADMIN_RESET_YES : T_ADMIN_UNPAIR_YES));
 }
 
 static void confirm_destroyed() {}
@@ -541,6 +555,7 @@ static void on_menu_action(lv_event_t *e)
   AdminAction a = (AdminAction)(intptr_t)lv_event_get_user_data(e);
   if (a == ADMIN_RESTART) open_confirm(CF_RESTART);
   else if (a == ADMIN_UNPAIR) open_confirm(CF_UNPAIR);
+  else if (a == ADMIN_FACTORY_RESET) open_confirm(CF_RESET);
   else
   {
     close_all(false);
@@ -614,6 +629,11 @@ static void build_menu(lv_obj_t *root)
   lv_obj_align(close, LV_ALIGN_RIGHT_MID, -8, 0);
   lv_obj_set_ext_click_area(close, 4);
   label(close, &lv_font_b600_15, pal::TEXT, T_ADMIN_CLOSE);
+  // Factory reset sits in the header, away from the daily buttons, so it is not hit by mistake.
+  lv_obj_t *reset = btn(bar, 128, 40, BTN_DANGER, on_menu_action, (void *)(intptr_t)ADMIN_FACTORY_RESET);
+  lv_obj_align(reset, LV_ALIGN_RIGHT_MID, -8 - 88 - 10, 0);
+  lv_obj_set_ext_click_area(reset, 4);
+  label(reset, &lv_font_b600_14, pal::ERROR_TEXT, T_ADMIN_FACTORY_RESET);
 
   // Info card.
   lv_obj_t *card = box(page, 178, 202, pal::SURFACE, 10);
@@ -826,7 +846,7 @@ static const AdminHooks s_fake = {
       snprintf(o.ssid, sizeof(o.ssid), "demo");
       o.rssi = -61;
       o.serverUp = true;
-      o.pending = 0;
+      o.pending = 3;
       snprintf(o.server, sizeof(o.server), "demo");
     },
 };
@@ -847,13 +867,15 @@ void admin_demo(const char *what)
       show_error(T_ADMIN_PIN_WRONG);
     }
   }
-  else if (strcmp(what, "menu") == 0 || strcmp(what, "onay") == 0 || strcmp(what, "yeniden") == 0)
+  else if (strcmp(what, "menu") == 0 || strcmp(what, "onay") == 0 || strcmp(what, "yeniden") == 0 ||
+           strcmp(what, "sifirla") == 0)
   {
     s_h = &s_fake;
     s_startPage = PG_MENU;
     screens_open(SCR_ADMIN);
     if (strcmp(what, "onay") == 0) open_confirm(CF_UNPAIR);
     else if (strcmp(what, "yeniden") == 0) open_confirm(CF_RESTART);
+    else if (strcmp(what, "sifirla") == 0) open_confirm(CF_RESET);
   }
 }
 #else

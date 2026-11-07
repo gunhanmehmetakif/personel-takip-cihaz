@@ -33,7 +33,7 @@
   X(T_ADMIN_WIFI, b600_14, "WiFi değiştir") \
   X(T_ADMIN_SERVER, b600_14, "Sunucu adresi") \
   X(T_ADMIN_RESTART, b600_14, "Yeniden başlat") \
-  X(T_ADMIN_UNPAIR, b600_14, "Eşleşmeyi kaldır") \
+  X(T_ADMIN_UNPAIR, b600_14, "Eşleşmeyi kaldır")   X(T_ADMIN_FACTORY_RESET, b600_14, "Cihazı sıfırla") \
   /* confirm dialogs (OnayPenceresi, OnayYenidenBaslat) */ \
   X(T_ADMIN_BACK, b600_16, "Vazgeç") \
   X(T_ADMIN_RESTART_TITLE, b600_20, "Cihaz yeniden başlatılsın mı?") \
@@ -41,4 +41,4 @@
   X(T_ADMIN_RESTART_YES, b700_16, "Yeniden başlat") \
   X(T_ADMIN_UNPAIR_TITLE, b600_20, "Eşleşme kaldırılsın mı?") \
   X(T_ADMIN_UNPAIR_TEXT, b400_15, "Cihaz panelden ayrılır, okutmalar kaydedilmez. Yeniden bağlamak için panelden yeni kod gerekir.") \
-  X(T_ADMIN_UNPAIR_YES, b700_16, "Kaldır")
+  X(T_ADMIN_UNPAIR_YES, b700_16, "Kaldır")   X(T_ADMIN_RESET_TITLE, b600_20, "Cihaz sıfırlansın mı?")   X(T_ADMIN_RESET_TEXT, b400_15, "WiFi, sunucu adresi, eşleşme ve ayarlar silinir. Cihaz kurulum ekranıyla açılır.")   X(T_ADMIN_RESET_PENDING_FMT, b600_15, "Gönderilmemiş %u kayıt da silinecek.")   X(T_ADMIN_RESET_YES, b700_16, "Sıfırla")
