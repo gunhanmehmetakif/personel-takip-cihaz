@@ -1,4 +1,4 @@
-// Device simulator: behaves like the device against contract v0.
+// Device simulator: behaves like the device against contract v1.
 // Usage: npm run sim -- --code 12345678 [--url http://localhost:8080] [--mac AA:BB:CC:DD:EE:FF]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,9 +6,11 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { compareSemver } from './src/semver.js';
 
 const FILE = process.env.SIM_FILE ?? path.join(path.dirname(fileURLToPath(import.meta.url)), 'sim-device.json');
 const BACKOFF = [1, 2, 4, 8, 16, 30];
+const FW = process.env.SIM_FW ?? '0.1.0'; // reported firmware version (x.y.z)
 
 const args = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -42,7 +44,7 @@ async function pair() {
   const mac = args.mac ?? (dev?.mac ?? 'AA:BB:CC:DD:EE:01');
   const r = await fetch(`${base}/api/device/v1/pair`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: String(args.code), hardware: { model: 'JC4827W543', mac, fw: '0.1.0-sim' } }),
+    body: JSON.stringify({ code: String(args.code), hardware: { model: 'JC4827W543', mac, fw: FW } }),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Eşleştirme başarısız: HTTP ${r.status} ${JSON.stringify(body)}`);
@@ -102,13 +104,25 @@ function applyState(s) {
   if (s.version <= state.version && welcomed && state.version !== 0) return;
   if (s.version < state.version) return;
   state = s;
+  const fwNote = fwStatus(s.firmware);
+  if (fwNote) say(fwNote);
   say(`Durum v${s.version}: mod=${s.mode}` + (s.enroll ? ` (${s.enroll.staffName}, ${s.enroll.expiresAt} kadar)` : '') +
     ` · parlaklık ${s.config.brightness} · ses ${s.config.volume} · QR ${s.config.qr.enabled ? s.config.qr.periodSec + ' sn' : 'kapalı'}`);
 }
 
+// Contract §2.5: fw < min -> "Güncelleme gerekli" screen (scans and queue keep working); fw < latest -> "Güncelleme var"
+function fwStatus(fwInfo) {
+  if (!fwInfo) return null;
+  if (compareSemver(FW, fwInfo.min) === -1) return `*** GÜNCELLEME GEREKLİ (cihaz ${FW}, en düşük ${fwInfo.min}); okutma ve kuyruk çalışmaya devam eder ***`;
+  if (compareSemver(FW, fwInfo.latest) === -1) return `Güncelleme var (cihaz ${FW}, en son ${fwInfo.latest})`;
+  return null;
+}
+
 function onCommand(d) {
   say(`Komut: ${d.name} (${d.commandId})`);
-  send('ack', { commandId: d.commandId, ok: true });
+  const known = ['reboot', 'identify', 'unpair'].includes(d.name);
+  send('ack', { commandId: d.commandId, ok: known }); // unknown command (e.g. removed otaUpdate): ok:false
+  if (!known) return;
   if (d.name === 'identify') say('*** BİP BİP — ekran yanıp sönüyor ***');
   if (d.name === 'reboot') {
     say('Yeniden başlatılıyor...');
@@ -151,7 +165,7 @@ function connect() {
     connectedAt = Date.now();
     say('Bağlandı');
     mine.send(JSON.stringify({ t: 'hello', d: {
-      model: 'JC4827W543', fw: '0.1.0-sim', capabilities: ['nfc', 'qr', 'audio'],
+      model: 'JC4827W543', fw: FW, capabilities: ['nfc', 'qr', 'audio'],
       deviceTime: istOffset(Date.now()), timeSynced: true, bootId, queueLength: queue.length,
       stateVersion: state.version, rssi: -60, localIp: '192.168.1.40',
     } }));
@@ -188,7 +202,7 @@ function connect() {
 function sendReport() {
   const ok = send('report', {
     rssi: -60, freeHeap: 81234, freePsram: 7340032, queueLength: queue.length,
-    uptimeSec: Math.round((Date.now() - bootMs) / 1000), nfcOk: true, fw: '0.1.0-sim',
+    uptimeSec: Math.round((Date.now() - bootMs) / 1000), nfcOk: true, fw: FW,
   });
   say(ok ? 'report gönderildi' : 'bağlı değil, report gönderilemedi');
 }

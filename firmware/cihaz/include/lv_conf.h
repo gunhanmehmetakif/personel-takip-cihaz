@@ -34,5 +34,8 @@
 #define LV_USE_FONT_COMPRESSED 0
 #define LV_FONT_MONTSERRAT_14 0
 
+// QR widget for the idle screen QR (qr.cpp)
+#define LV_USE_QRCODE 1
+
 #endif /*LV_CONF_H*/
 #endif

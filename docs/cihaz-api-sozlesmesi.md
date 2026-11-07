@@ -1,11 +1,25 @@
-# Cihaz ↔ Sunucu Sözleşmesi — v0 (taslak)
+# Cihaz ↔ Sunucu Sözleşmesi — v1
 
 Personel takip cihazı (JC4827W543 + PN532) ile Kodbox sunucusu arasındaki **tek** sözleşme.
 Cihaz bu belgeye göre yazılır; panel (`kodbox_entegre`) bu belgeye göre uygular.
-v0 taslaktır: cihaz sahte sunucuya karşı çalıştıktan sonra **v1** olarak kesinleşir ve panel projesine kopyalanır.
-Kırıcı değişiklik yolu değiştirir (`/api/device/v2/...`).
+v1, cihaz yazılımının ve sahte sunucunun (`tools/mock-server`) uyduğu sürümdür; panel projesine kopyalanır.
+Kırıcı değişiklik yolu değiştirir (`/api/device/v2/...`); yeni alan eklemek kırıcı değildir (bilinmeyen alanlar yok sayılır).
 
-Gerekçeler: `docs/PRD.md` §6.
+Gerekçeler: `docs/PRD.md` §6 ve §8 (karar kaydı).
+
+## v0 → v1 değişiklikleri
+
+- **`otaUpdate` komutu kaldırıldı.** Uzaktan güncelleme yok; güncelleme panelin USB güncelleme sayfasından yapılır (§2.8, §5).
+- **Sürüm bildirimi:** `state.firmware = { latest, min }` (§2.5; `welcome` içinde de gelir). `fw < min` → "Güncelleme gerekli"
+  ekranı (okutma ve kuyruk çalışır); `fw < latest` → bekleme ekranında "Güncelleme var". Karşılaştırma sayısal x.y.z.
+- **4426** ve **4409** davranışı kesinleşti (§2.3).
+- **Yönetim PIN'i:** `state.config.adminPin` artık `{ salt, hash, length }` (`length` 4-6); cihaz kendisi doğrular, yanlış
+  deneme bekleme kuralı sözleşmede (§2.5).
+- **`capabilities`** kesinleşti: `["nfc","qr","audio"]`; sunucu `qr` yoksa o cihaz için QR girişini kapalı sayar (§2.4).
+- **Cihaz davranışı notları** (§2.6): canlı sonuç yalnız kuyruk boşken; eşleşmemişken okutma kuyruğa yazılmaz.
+- Bilinmeyen komut adı `ack` ile `ok: false` döner (§2.8).
+- Sahte sunucunun "belirsiz" davranışlarından kesin olanlar sözleşmeye taşındı (§2.2, §2.6, §4).
+- §5 Açık noktalar v1 için güncellendi.
 
 ## 0. Genel kurallar
 
@@ -47,6 +61,7 @@ Yanıt `200`:
 - `token` ve `qrSecret` cihazın NVS'ine yazılır; bir daha gönderilmez. Sunucu `token`'ın yalnız özetini (hash)
   saklar; `qrSecret` sunucuda şifreli durur (QR doğrulamak için gerekir).
 - Aynı cihaz yeniden eşleşirse eski token geçersiz olur.
+- `fw` (burada, `hello`'da ve `report`'ta) her zaman `x.y.z` biçimindedir (üç sayısal parça, ek yok); sürüm karşılaştırması §2.5'te.
 
 Hatalar: `400` biçim hatası · `404` kod yok / süresi geçmiş / kullanılmış · `429` çok deneme (IP başına 10 dk'da 5).
 
@@ -61,7 +76,8 @@ Hatalar: `400` biçim hatası · `404` kod yok / süresi geçmiş / kullanılmı
 
 ### 2.2 Çerçeve ve zarf
 
-- Metin çerçevesi, çerçeve başına tek mesaj, en fazla 4 KB.
+- Metin çerçevesi, çerçeve başına tek mesaj, en fazla 4 KB. Sunucu daha büyük (ya da ikili) çerçevede `error`
+  (`badMessage`) döner, bağlantıyı kesmez.
 - Zarf:
   ```json
   { "t": "<tür>", "id": "<isteğe bağlı>", "d": { ... } }
@@ -81,7 +97,10 @@ Hatalar: `400` biçim hatası · `404` kod yok / süresi geçmiş / kullanılmı
   | 1000 / 1001 / 1006 / 1011 / 1012 | Normal kapanış, sunucu yeniden başlıyor, ağ koptu | Yeniden bağlanma döngüsü |
   | 4401 | Token iptal / geçersiz | Kurulum ekranı, yeniden denemez |
   | 4409 | Aynı cihaz başka bağlantıyla bağlandı | 30 sn bekle, sonra normal döngü |
-  | 4426 | Protokol sürümü desteklenmiyor | "Güncelleme gerekli" ekranı, 10 dk'da bir dener |
+  | 4426 | Protokol sürümü desteklenmiyor | "Güncelleme gerekli" ekranı, **10 dk'da bir** dener; okutmalar kuyruğa yazılmaya devam eder |
+  | 1008 | `hello` zamanında gelmedi (§2.4) | Normal yeniden bağlanma döngüsü |
+
+  4426'da cihaz `welcome` alamadığı için sürüm bilgisi yoktur; ekran `fw < min` ile aynıdır.
 
 ### 2.4 Bağlanınca tanışma (durum eşitleme)
 
@@ -95,6 +114,9 @@ Cihaz bağlanır bağlanmaz **ilk mesaj olarak** `hello` gönderir:
 } }
 ```
 
+`capabilities` (v1 kümesi): `"nfc"` (kart okuyucu), `"qr"` (ekranda QR gösterebilir), `"audio"` (ses). Sunucu `qr` yoksa o
+cihaz için QR girişini kapalı sayar (telefon `qrDisabled` alır). Bilinmeyen yetenek adları yok sayılır.
+
 Sunucu `welcome` ile cevap verir (tam durum dahil):
 ```json
 { "t": "welcome", "d": {
@@ -104,7 +126,8 @@ Sunucu `welcome` ile cevap verir (tam durum dahil):
 } }
 ```
 
-`hello` gelmeden başka mesaj işlenmez; 10 sn içinde `hello` gelmezse sunucu bağlantıyı kapatır.
+`hello` gelmeden başka mesaj işlenmez (sunucu `error` `helloRequired` döner); 10 sn içinde `hello` gelmezse sunucu
+bağlantıyı `1008` ile kapatır.
 
 ### 2.5 Durum (`state`) — sunucu yazar, cihaz uygular
 
@@ -115,13 +138,14 @@ Sunucu durum her değiştiğinde **tam** durumu gönderir; cihaz yalnız `versio
   "version": 18,
   "mode": "normal",
   "enroll": null,
+  "firmware": { "latest": "0.2.0", "min": "0.1.0" },
   "config": {
     "displayName": "Dağcı Doğal",
     "brightness": 80,
     "volume": 60,
     "resultScreenSec": 3,
     "qr": { "enabled": true, "periodSec": 20 },
-    "adminPin": { "salt": "<base64url>", "hash": "<base64url SHA-256(salt‖pin)>" }
+    "adminPin": { "salt": "<base64url>", "hash": "<base64url SHA-256(salt‖pin)>", "length": 4 }
   }
 } }
 ```
@@ -132,7 +156,20 @@ Kart tanımlama modunda:
 "enroll": { "sessionId": "en_9f3a", "staffName": "Ahmet Yılmaz", "expiresAt": "2026-11-05T06:01:03Z" }
 ```
 
-- `adminPin.hash` = SHA-256( salt'ın çözülmüş baytları ‖ PIN'in ASCII rakamları ), base64url.
+- `adminPin.hash` = SHA-256( salt'ın çözülmüş baytları ‖ PIN'in ASCII rakamları ), base64url. `length` PIN'in hane sayısıdır
+  (4-6; cihaz giriş ekranını buna göre çizer). PIN'i panel belirler ve değiştirir; cihaz **kendisi** doğrular, PIN'in
+  kendisi hiçbir zaman gönderilmez.
+- **PIN deneme kuralı (cihaz içi, kalıcı kilit yok):** 5 yanlış denemeden sonra bekleme 30 sn → 1 dk → 2 dk → en çok 5 dk
+  (her yeni 5 yanlışta bir basamak yukarı; doğru PIN sayacı sıfırlar). Sayaç cihaz içindedir, sunucuya bağlı değildir.
+  Cihaz hiçbir zaman kalıcı kilitlenmez. **Eşleşmemiş cihazda PIN sorulmaz.** PIN unutulursa panelin USB güncelleme
+  sayfasından sıfırlanır (§5).
+- `firmware.latest` / `firmware.min`: `x.y.z`, `min <= latest`. Karşılaştırma üç parçanın sayısal sırasıyladır (`0.10.0 > 0.9.0`).
+  Cihaz (`fw` kendi sürümü):
+  - `fw < min` → tam ekran **"Güncelleme gerekli"**; kart okutma, kuyruk ve bağlantı **çalışmaya devam eder**.
+  - `min <= fw < latest` → bekleme ekranının alt çubuğunda küçük **"Güncelleme var"**; sonuç ekranlarında uyarı yok.
+  - `fw >= latest` → işaret yok.
+
+  `firmware` değişince `version` artar ve tam durum itilir. Alan yoksa cihaz son bilineni korur (ilk bağlanışta işaret yok).
 - Tanımlama penceresi 60 sn. Süre dolunca, iptal edilince ya da kart atanınca sunucu `mode: "normal"` ile yeni durum gönderir.
 - Cihazdaki İptal düğmesi: `{ "t": "enrollCancel", "d": { "sessionId": "en_9f3a" } }`.
 
@@ -186,6 +223,21 @@ Kurallar:
 - **Kart sahibi:** kart, hareket zamanında kime tanımlıysa ona yazılır (kart geçmişine göre).
 - **Tanımlama modu:** yalnız `queued: false` okutma tanımlama sayılır; kuyruktan gelen okutma hiçbir zaman tanımlama değildir.
 - **Zaman aşımı:** cihaz 3 sn içinde `scanResult` alamazsa "Kaydedildi" gösterir, okutmayı kuyruğa alır (aynı `scanId`).
+- **Zaman kuralı (7 gün / 5 dk):** yalnız `queued: true` okutmaya uygulanır (`queued: false`'ta hareket zamanı sunucu saatidir).
+- **`timeUnknown: true`:** `rejected` (mesajla) döner, hareket yazılmaz, yöneticiye gösterilir.
+- **60 sn çift okuma:** aynı personelin zamanda **önce ya da sonra** 60 sn'den yakın hareketi varsa (geç gelen kuyruk okutması
+  mevcut hareketin hemen öncesine düşebilir) `duplicate` döner ve o hareketin yönü verilir. QR için de geçerlidir.
+- **Yön hesabı:** geç gelen `queued` okutma araya girerse o günün yönleri zaman sırasına göre baştan hesaplanır (tek/çift
+  sırası). Daha önce cihaza verilmiş `scanResult`'lar değişmez (ilk sonuç kuralı); panel düzeltilmiş yönü gösterir.
+- **Tanımlama kuralları:** `enrollConflict` sonrası tanımlama modu **açık kalır** (başka kart denenebilir);
+  `alreadyAssigned` başarı sayılır ve mod kapanır. Kartın mevcut sahibi **pasifse** kart yeni kişiye geçer, aktifse
+  çakışma; kişinin eski kartı kapatılır. Atama geçmişi yeniden yazılmaz; atama aralığı yarı açıktır `[başlangıç, bitiş)`.
+
+**Cihaz davranışı (sunucu bunlara güvenir):**
+- **Canlı sonuç yalnız kuyruk boşken:** kuyrukta kayıt varsa yeni okutma da sıraya eklenir (`queued: true`), ekranda
+  "Kaydedildi" gösterilir; canlı `scan` (`queued: false`) yalnız kuyruk boşken gönderilir. Böylece sıra bozulmaz.
+- **Eşleşmemişken okutma kuyruğa yazılmaz:** token yoksa cihaz "EŞLEŞME YOK" ekranı gösterir; `scan` oluşmaz, kuyruğa yazılmaz.
+  (Eşleşmiş ama çevrimdışı cihaz kuyruğa yazar.)
 - **Kuyruk boşaltma:** bağlantı gelince kayıtlar **sırayla, tek tek** (`queued: true`) gönderilir; her biri
   `scanResult` alınınca kuyruktan silinir. Sonuçlar ekranda gösterilmez.
 
@@ -208,7 +260,10 @@ Cihaz sonuç ekranını gösterir. Geçici bildirimdir; cihaz o an bağlı deği
 | `reboot` | — | `ack` sonra yeniden başlar |
 | `identify` | — | Ekran yanıp söner + bip (hangi cihaz?) |
 | `unpair` | — | NVS'teki token/qrSecret silinir, kurulum ekranı |
-| `otaUpdate` | `{ version, url, sha256, size }` | **Taslak (C5).** İmzalı yazılım, HTTPS indirme, açılış testi geçmezse eski sürüme dönüş |
+
+Başka komut adı yoktur: **uzaktan güncelleme komutu (`otaUpdate`) v1'de kaldırıldı**; güncelleme yalnız panelin USB güncelleme
+sayfasından yapılır. Cihaz bilinmeyen `name` için `ack` ile `ok: false` döner ve bir şey yapmaz. `unpair` için sunucu
+`ack` `ok: true` gelince token'ı geçersiz kılar ve bağlantıyı `4401` ile kapatır.
 
 ### 2.9 Durum raporu — `report` (cihaz → sunucu, 60 sn'de bir)
 
@@ -244,7 +299,8 @@ Cihaz kaydeder, bağlantıyı kesmez.
   bir alt alan adına** gitmeli (ayrıntısı panelde). Sahte sunucu yerel ağda çalıştığı için iki IP de özel adresse
   "aynı /24 alt ağ" kontrolü yapar; panelde kural değişmez.
 - **Kimlik:** telefondan gelen istekte personel kimliği oturumdan çıkarılır, istekten alınmaz.
-- Başarılı QR girişi cihaza `checkin` olarak iletilir.
+- Başarılı QR girişi cihaza `checkin` olarak iletilir. Cihaz `hello`'da `qr` yeteneği bildirmediyse ya da `config.qr.enabled`
+  `false` ise QR girişi reddedilir.
 - Kayıt kuralları: hareket personele bağlı; gün = Europe/Istanbul; sıra ile giriş/çıkış; 60 sn çift okuma;
   gün sonunda tek kalan "çıkış eksik". Elle ekleme/düzeltme kimin yaptığıyla kayıt altında.
 - Her cihaz isteği (reddedilenler dahil) teşhis için günlüğe yazılır, 30 günde temizlenir.
@@ -252,5 +308,15 @@ Cihaz kaydeder, bağlantıyı kesmez.
 
 ## 5. Açık noktalar
 
-- WebSocket istemci kütüphanesi C1'de doğrulanacak (bkz. PRD §6.5). Sözleşmeyi etkilemez.
-- `otaUpdate` ayrıntıları (imza anahtarı yönetimi, indirme ucu) C5'te yazılacak.
+v0'daki iki madde kapandı (WebSocket kütüphanesi seçildi ve yamalandı, PRD §6.5; `otaUpdate` kaldırıldı). v1'de gerçekten açık kalanlar,
+hepsi **panel tarafı** ya da cihaz kararı bekleyen ayrıntıdır:
+
+- **USB güncelleme sayfası** (panel): Web Serial ile yükleme akışı ve **yönetim PIN'i sıfırlama** adımı (unutulan PIN
+  yalnız buradan sıfırlanır). Sıfırlamanın cihazda nasıl uygulanacağı (NVS'teki PIN verisinin silinmesi mi, panelden yeni
+  `adminPin` mi) bu sayfa yazılırken belirlenir.
+- **Cihaz eklerken PIN:** PRD önerisi PIN'in cihaz eklerken zorunlu olması. Sözleşmede `adminPin` her zaman gönderilen alan
+  sayılır; `adminPin` yoksa cihazın yönetim menüsünü açıp açmayacağı kararlaştırılmadı.
+- **`firmware` kapsamı:** `latest` / `min` panelde cihaz başına mı, tüm cihazlar için tek mi tutulur (sözleşme yalnız
+  cihaza giden değeri tanımlar); "güncel olmayan cihazlar" listesi panel arayüzüdür.
+- **Kuyruk boşaltma hızı:** tek tek gönderim büyük kuyruklarda (yüzlerce kayıt) ölçülmedi; gerekirse v1.x'te sınırlı paralellik
+  eklenir (kırıcı değil).

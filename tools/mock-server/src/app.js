@@ -49,7 +49,7 @@ export function createApp(opts = {}) {
   const pongTimeoutMs = opts.pongTimeoutMs ?? 15_000;
 
   const core = new Core({ clock, dataFile });
-  const FAULT_DEFAULTS = { delayScanResult: false, delaySec: 5, reject401: false, close4426: false, serverDown: false };
+  const FAULT_DEFAULTS = { delayScanResult: false, delaySec: 5, reject401: false, close4426: false, close4409: false, serverDown: false };
   const faults = { ...FAULT_DEFAULTS };
   const pairAttempts = new Map(); // ip -> timestamps
   const messageLog = [];
@@ -162,6 +162,7 @@ export function createApp(opts = {}) {
     });
 
     if (faults.close4426) ws.close(4426, 'unsupported protocol');
+    else if (faults.close4409) ws.close(4409, 'replaced');
   }
 
   function badMessage(c, message) {
@@ -304,7 +305,9 @@ export function createApp(opts = {}) {
     const [, deviceId, windowStr, sig] = m;
     if (!safeEqual(qrSignature(dev.qrSecret, deviceId, windowStr), sig)) return qrFail(res, 'badSignature');
     const cfg = core.publicState().config.qr;
-    if (!cfg.enabled) return qrFail(res, 'qrDisabled');
+    // §2.4: a device that did not announce the "qr" capability has QR entry off
+    const caps = dev.lastHello?.capabilities;
+    if (!cfg.enabled || (Array.isArray(caps) && !caps.includes('qr'))) return qrFail(res, 'qrDisabled');
     const current = Math.floor(clock.now() / 1000 / cfg.periodSec);
     if (Math.abs(Number(windowStr) - current) > 1) return qrFail(res, 'expired');
     if (!conn?.hello) return qrFail(res, 'deviceOffline');
@@ -351,6 +354,10 @@ export function createApp(opts = {}) {
       }
       if (p === '/config') {
         const r = core.updateConfig(body);
+        return r.error ? json(res, 400, r) : json(res, 200, r);
+      }
+      if (p === '/firmware') {
+        const r = core.updateFirmware(body);
         return r.error ? json(res, 400, r) : json(res, 200, r);
       }
       if (p === '/command') {

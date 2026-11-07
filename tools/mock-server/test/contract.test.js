@@ -12,6 +12,7 @@ import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { createManualClock } from '../src/clock.js';
 import { qrSignature, qrWindow } from '../src/qr.js';
+import { compareSemver, isSemver } from '../src/semver.js';
 
 const EXTERNAL = process.env.BASE_URL ? process.env.BASE_URL.replace(/\/$/, '') : null;
 const T0 = Date.parse('2026-11-05T09:00:00+03:00');
@@ -318,6 +319,9 @@ describe('WebSocket bağlantısı (§2.1-2.4)', { skip: NO_ADMIN }, () => {
     assert.equal(typeof s.config.qr.enabled, 'boolean');
     assert.equal(typeof s.config.qr.periodSec, 'number');
     assert.ok(s.config.adminPin.salt && s.config.adminPin.hash);
+    assert.equal(s.config.adminPin.length, 4);
+    assert.ok(isSemver(s.firmware.latest) && isSemver(s.firmware.min), 'firmware.latest / firmware.min x.y.z');
+    assert.notEqual(compareSemver(s.firmware.min, s.firmware.latest), 1);
     assert.ok(creds.deviceId);
   });
 
@@ -703,6 +707,58 @@ describe('Durum, rapor, komutlar (§2.5, 2.8, 2.9)', { skip: NO_ADMIN }, () => {
     assert.equal((await admin('/config', { brightness: 500 })).status, 400);
   });
 
+  it('PIN uzunluğu state.config.adminPin.length ile gider (4-6), dışı 400', async () => {
+    const { dev } = await bringUp();
+    await admin('/config', { adminPin: '654321' });
+    const st = await dev.next('state');
+    assert.equal(st.config.adminPin.length, 6);
+    const salt = Buffer.from(st.config.adminPin.salt, 'base64url');
+    const hash = crypto.createHash('sha256').update(Buffer.concat([salt, Buffer.from('654321')])).digest('base64url');
+    assert.equal(st.config.adminPin.hash, hash);
+    for (const bad of ['123', '1234567', 'abcd']) assert.equal((await admin('/config', { adminPin: bad })).status, 400, bad);
+  });
+
+  it('firmware sürümleri welcome ile gelir, değişince tam durum itilir', async () => {
+    const { creds, dev, welcome } = await bringUp();
+    const v0 = welcome.state.version;
+    const r = await admin('/firmware', { latest: '0.10.0', min: '0.9.1' });
+    assert.equal(r.status, 200);
+    const st = await dev.next('state');
+    assert.equal(st.version, v0 + 1);
+    assert.deepEqual(st.firmware, { latest: '0.10.0', min: '0.9.1' });
+    assert.equal(st.config.brightness, welcome.state.config.brightness);
+    // no-op does not bump
+    await admin('/firmware', { latest: '0.10.0' });
+    assert.ok(await dev.none('state', 250));
+    // a reconnect gets the same values in welcome
+    dev.ws.close(1000);
+    await dev.closed();
+    const dev2 = await connectRaw(creds);
+    dev2.send('hello', helloD());
+    assert.deepEqual((await dev2.next('welcome')).state.firmware, { latest: '0.10.0', min: '0.9.1' });
+  });
+
+  it('geçersiz firmware sürümü 400 (biçim, min > latest)', async () => {
+    await bringUp();
+    assert.equal((await admin('/firmware', { latest: '1.0' })).status, 400);
+    assert.equal((await admin('/firmware', { latest: 'v1.0.0' })).status, 400);
+    assert.equal((await admin('/firmware', { latest: '1.0.0', min: '1.0.1' })).status, 400);
+  });
+
+  it('semver karşılaştırması sayısal (0.10.0 > 0.9.0, metin sırası değil)', () => {
+    assert.equal(compareSemver('0.10.0', '0.9.0'), 1);
+    assert.equal(compareSemver('0.1.0', '0.1.0'), 0);
+    assert.equal(compareSemver('1.2.3', '1.10.0'), -1);
+    assert.equal(compareSemver('1.2', '1.2.0'), null);
+  });
+
+  it('otaUpdate komutu artık kabul edilmez (400) ve cihaza gitmez', async () => {
+    const { dev } = await bringUp();
+    const r = await admin('/command', { name: 'otaUpdate', args: { version: '9.9.9', url: 'https://x/y', sha256: 'aa', size: 1 } });
+    assert.equal(r.status, 400);
+    assert.ok(await dev.none('command', 250));
+  });
+
   it('report saklanır', async () => {
     const { dev } = await bringUp();
     dev.send('report', { rssi: -63, freeHeap: 81234, freePsram: 7340032, queueLength: 2, uptimeSec: 3600, nfcOk: true, fw: '0.1.0' });
@@ -902,5 +958,46 @@ describe('Hata deneme', { skip: NO_ADMIN }, () => {
     const ok = await connectRaw(creds);
     ok.send('hello', helloD());
     await ok.next('welcome');
+  });
+});
+
+describe('Kapatma kodu kancaları (§2.3: 4409, 4426)', { skip: NO_ADMIN }, () => {
+  it('close4426: bağlanır bağlanmaz 4426 ile kapatır, kanca kapanınca normal bağlanır', async () => {
+    const creds = await pairDevice();
+    await admin('/faults', { close4426: true });
+    for (let i = 0; i < 2; i++) assert.equal((await (await connectRaw(creds)).closed()).code, 4426);
+    await admin('/faults', { close4426: false });
+    const ok = await connectRaw(creds);
+    ok.send('hello', helloD());
+    await ok.next('welcome');
+  });
+
+  it('close4409: bağlanır bağlanmaz 4409 ile kapatır, kanca kapanınca normal bağlanır', async () => {
+    const creds = await pairDevice();
+    await admin('/faults', { close4409: true });
+    assert.equal((await (await connectRaw(creds)).closed()).code, 4409);
+    assert.equal((await admin('/state')).body.faults.close4409, true);
+    await admin('/faults', { close4409: false });
+    const ok = await connectRaw(creds);
+    ok.send('hello', helloD());
+    await ok.next('welcome');
+  });
+});
+
+describe('capabilities (§2.4)', { skip: NO_ADMIN }, () => {
+  it('"qr" yeteneği bildirmeyen cihaz için QR girişi kapalı sayılır', async () => {
+    const creds = await pairDevice();
+    const dev = await connectRaw(creds, { ip: '192.168.1.40' });
+    dev.send('hello', helloD({ capabilities: ['nfc', 'audio'] }));
+    const w = await dev.next('welcome');
+    const staff = await addStaff('Ayşe Demir');
+    const win = qrWindow(nowMs(), w.state.config.qr.periodSec);
+    const r = await fetch(`${BASE}/k/${creds.deviceId}.${win}.${qrSignature(creds.qrSecret, creds.deviceId, win)}/checkin`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '192.168.1.77' },
+      body: JSON.stringify({ staffId: staff.id }),
+    });
+    assert.equal(r.status, 403);
+    assert.equal((await r.json()).code, 'qrDisabled');
+    assert.equal((await movementsOf(staff.id)).length, 0);
   });
 });

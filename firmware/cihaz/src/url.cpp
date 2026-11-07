@@ -1,5 +1,6 @@
 #include "url.h"
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -117,4 +118,22 @@ bool url_policy_ok(const UrlParts &u)
 #else
   return false;
 #endif
+}
+
+ServerUrlCheck url_normalize_server(const char *in, char *out, size_t cap)
+{
+  if (!in || !cap) return SRV_SYNTAX;
+  while (*in == ' ') in++;
+  char buf[128];
+  size_t n = strlen(in);
+  while (n && in[n - 1] == ' ') n--;
+  bool hasScheme = strstr(in, "://") != nullptr;
+  const char *prefix = hasScheme ? "" : "https://";
+  if (n == 0 || strlen(prefix) + n >= sizeof(buf)) return SRV_SYNTAX;
+  snprintf(buf, sizeof(buf), "%s%.*s", prefix, (int)n, in);
+  UrlParts u;
+  if (!url_parse(buf, u) || u.ws || strcmp(u.path, "/") != 0) return SRV_SYNTAX;
+  if (!url_policy_ok(u)) return SRV_POLICY;
+  int w = snprintf(out, cap, "%s://%s:%u", u.tls ? "https" : "http", u.host, (unsigned)u.port);
+  return (w > 0 && (size_t)w < cap) ? SRV_OK : SRV_SYNTAX;
 }

@@ -499,6 +499,7 @@ void WebSockets::handleWebsocketPayloadCb(WSclient_t * client, bool ok, uint8_t 
                 messageReceived(client, header->opCode, payload, header->payloadLen, header->fin);
                 break;
             case WSop_close: {
+                client->closeCode = header->payloadLen >= 2 ? (uint16_t)(payload[0] << 8 | payload[1]) : 1005;
 #ifndef NODEBUG_WEBSOCKETS
                 uint16_t reasonCode = 1000;
                 if(header->payloadLen >= 2) {

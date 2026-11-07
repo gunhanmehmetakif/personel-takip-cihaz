@@ -18,6 +18,8 @@ enum WsDown : uint8_t
   WD_HTTP,         // handshake answered another non-101 status
   WD_CONNECT_FAIL, // TCP / TLS connect failed
   WD_TIMEOUT,      // handshake never completed
+  WD_REPLACED,     // server closed with 4409 (same device connected elsewhere): 30 s pause, then normal retry
+  WD_PROTOCOL,     // server closed with 4426 (protocol version not supported): retried every 10 min
 };
 
 enum NetEventType : uint8_t
@@ -26,6 +28,8 @@ enum NetEventType : uint8_t
   NE_WS_DOWN, // v = WsDown, ms = session length (0 = never up), aux = HTTP status when known
   NE_WS_TEXT, // text = frame (heap)
   NE_PAIR,    // v = HTTP status (<= 0: transport error), text = body or error (heap)
+  NE_SCAN,    // v = number of networks found (< 0: scan failed); read them with net_scan_results()
+  NE_WIFI_TRY, // v = 1 connected (got an IP), 0 failed; answer to net_wifi_try()
 };
 
 struct NetEvent
@@ -35,6 +39,13 @@ struct NetEvent
   uint32_t ms;
   uint32_t aux;
   char *text;
+};
+
+struct NetScanItem
+{
+  char ssid[33];
+  int8_t rssi;
+  bool secure; // anything but an open network
 };
 
 struct NetStatus
@@ -49,6 +60,13 @@ void net_begin(QueueHandle_t events);
 NetStatus net_status();
 
 bool net_wifi(const char *ssid, const char *pass); // empty ssid = disconnect
+// Setup flow: a connection attempt that reports back (NE_WIFI_TRY). On failure the radio is left disconnected
+// (no endless retry); the caller restores the saved network with net_wifi() if it wants it back.
+bool net_wifi_try(const char *ssid, const char *pass);
+// Async scan of visible networks (hidden ones are skipped); NE_SCAN follows.
+bool net_scan_start();
+// Copies the last scan result: strongest first, one entry per SSID. Returns the count.
+int net_scan_results(NetScanItem *out, int max);
 bool net_ws_start(const char *url, const char *token);
 bool net_ws_stop();
 bool net_send(const char *text); // dropped when the socket is down

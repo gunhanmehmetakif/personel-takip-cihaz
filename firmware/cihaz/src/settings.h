@@ -31,6 +31,9 @@ struct Settings
   uint8_t qrPeriodSec;
   char pinSalt[40];
   char pinHash[64];
+  uint8_t pinLen;       // 4-6, digits of the admin PIN
+  char fwLatest[12];    // "x.y.z" or empty (unknown)
+  char fwMin[12];
 };
 
 extern Settings g_set;

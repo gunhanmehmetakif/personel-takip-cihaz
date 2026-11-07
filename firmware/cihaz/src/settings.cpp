@@ -26,6 +26,7 @@ static void defaults()
   g_set.resultScreenSec = 3;
   g_set.qrEnabled = true;
   g_set.qrPeriodSec = 20;
+  g_set.pinLen = 4;
 }
 
 void settings_load()
@@ -53,7 +54,11 @@ void settings_load()
   g_set.qrPeriodSec = p.getUChar("qrPer", g_set.qrPeriodSec);
   getStr(p, "pinSalt", g_set.pinSalt, sizeof(g_set.pinSalt));
   getStr(p, "pinHash", g_set.pinHash, sizeof(g_set.pinHash));
+  g_set.pinLen = p.getUChar("pinLen", g_set.pinLen);
+  getStr(p, "fwLat", g_set.fwLatest, sizeof(g_set.fwLatest));
+  getStr(p, "fwMin", g_set.fwMin, sizeof(g_set.fwMin));
   p.end();
+  if (g_set.pinLen < 4 || g_set.pinLen > 6) g_set.pinLen = 4;
   if (g_set.brightness > 100) g_set.brightness = 100;
   if (g_set.volume > 100) g_set.volume = 100;
   if (g_set.resultScreenSec < 1 || g_set.resultScreenSec > 10) g_set.resultScreenSec = 3;
@@ -96,10 +101,11 @@ void settings_clear_pairing()
   g_set.wsUrl[0] = g_set.qrBaseUrl[0] = 0;
   g_set.stateVersion = 0;
   g_set.pinSalt[0] = g_set.pinHash[0] = 0;
+  g_set.pinLen = 4;
   g_set.paired = false;
   Preferences p;
   if (!p.begin(NS, false)) return;
-  static const char *keys[] = {"devId", "devName", "token", "qrSecret", "wsUrl", "qrBase", "stVer", "pinSalt", "pinHash"};
+  static const char *keys[] = {"devId", "devName", "token", "qrSecret", "wsUrl", "qrBase", "stVer", "pinSalt", "pinHash", "pinLen"};
   for (const char *k : keys) p.remove(k);
   p.end();
 }
@@ -117,5 +123,8 @@ void settings_save_state()
   p.putUChar("qrPer", g_set.qrPeriodSec);
   putStr(p, "pinSalt", g_set.pinSalt);
   putStr(p, "pinHash", g_set.pinHash);
+  p.putUChar("pinLen", g_set.pinLen);
+  putStr(p, "fwLat", g_set.fwLatest);
+  putStr(p, "fwMin", g_set.fwMin);
   p.end();
 }

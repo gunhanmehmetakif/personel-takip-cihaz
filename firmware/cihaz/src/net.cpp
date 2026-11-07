@@ -20,6 +20,8 @@ extern const uint8_t s_bundleEnd[] asm("_binary_x509_crt_bundle_end");
 #define SHORT_SESSION_MS 10000
 #define SHORT_SESSION_WAIT_MS 30000
 #define MAX_TEXT 6144
+#define REPLACED_WAIT_MS 30000    // close code 4409
+#define PROTOCOL_RETRY_MS 600000  // close code 4426
 
 static QueueHandle_t s_events;
 static QueueHandle_t s_cmds;
@@ -56,6 +58,20 @@ static void setWsUp(bool up)
   portEXIT_CRITICAL(&s_mux);
 }
 
+// ---- scan results (filled by the net task, copied out by the main loop) ----------
+#define SCAN_MAX 24
+static NetScanItem s_scanItems[SCAN_MAX];
+static int s_scanCount;
+
+int net_scan_results(NetScanItem *out, int max)
+{
+  portENTER_CRITICAL(&s_mux);
+  int n = s_scanCount < max ? s_scanCount : max;
+  memcpy(out, s_scanItems, sizeof(NetScanItem) * n);
+  portEXIT_CRITICAL(&s_mux);
+  return n;
+}
+
 // ---- commands -------------------------------------------------------------------
 enum NetCmdType : uint8_t
 {
@@ -64,7 +80,9 @@ enum NetCmdType : uint8_t
   NC_WS_STOP,
   NC_SEND,
   NC_PAIR,
-  NC_WSTEST
+  NC_WSTEST,
+  NC_WIFI_TRY,
+  NC_SCAN
 };
 
 struct NetCmd
@@ -87,6 +105,8 @@ static bool enqueue(NetCmdType t, const char *a = nullptr, const char *b = nullp
 }
 
 bool net_wifi(const char *ssid, const char *pass) { return enqueue(NC_WIFI, ssid, pass ? pass : ""); }
+bool net_wifi_try(const char *ssid, const char *pass) { return enqueue(NC_WIFI_TRY, ssid, pass ? pass : ""); }
+bool net_scan_start() { return enqueue(NC_SCAN); }
 bool net_ws_start(const char *url, const char *token) { return enqueue(NC_WS_START, url, token); }
 bool net_ws_stop() { return enqueue(NC_WS_STOP); }
 bool net_send(const char *text) { return enqueue(NC_SEND, text); }
@@ -111,6 +131,7 @@ class Wsc : public WebSocketsClient
 {
 public:
   bool notConnected() const { return _client.status == WSC_NOT_CONNECTED; }
+  uint16_t closeCode() const { return _client.closeCode; } // local patch, see lib/WebSockets/PATCHES.md
   void tlsError(char *buf, size_t cap)
   {
     buf[0] = 0;
@@ -160,6 +181,7 @@ static struct
   bool down; // set by the event callback
   WsDown reason;
   uint32_t httpCode;
+  bool hold; // nextAttempt is a contract pause (4409 / 4426): a WiFi reconnect must not cut it short
 } S;
 
 static void onWsEvent(WStype_t type, uint8_t *payload, size_t length)
@@ -189,6 +211,13 @@ static void onWsEvent(WStype_t type, uint8_t *payload, size_t length)
         S.httpCode = (uint32_t)atoi(p + 5);
         S.reason = S.httpCode == 401 ? WD_UNAUTHORIZED : WD_HTTP;
       }
+    }
+    if (S.reason == WD_LOST && S.ws)
+    {
+      uint16_t code = S.ws->closeCode();
+      if (code) Serial.printf("ws: kapatma kodu %u\n", (unsigned)code);
+      if (code == 4409) S.reason = WD_REPLACED;
+      else if (code == 4426) S.reason = WD_PROTOCOL;
     }
     break;
   case WStype_TEXT:
@@ -237,11 +266,21 @@ static void endAttempt(WsDown reason, uint32_t httpCode, const char *why)
     Serial.println("ws: HTTP 401, token gecersiz, yeniden denenmeyecek");
     return;
   }
-  uint32_t wait = jitter(BACKOFF_S[S.backoff] * 1000u);
-  if (S.backoff < sizeof(BACKOFF_S) - 1) S.backoff++;
-  // Close codes never reach us (see report): a session that dies within seconds is treated
-  // like 4409 "replaced by another connection" and waits 30 s before the next attempt.
-  if (wasUp && ms < SHORT_SESSION_MS && wait < SHORT_SESSION_WAIT_MS) wait = SHORT_SESSION_WAIT_MS;
+  uint32_t wait;
+  S.hold = false;
+  if (reason == WD_PROTOCOL || reason == WD_REPLACED)
+  {
+    wait = reason == WD_PROTOCOL ? PROTOCOL_RETRY_MS : REPLACED_WAIT_MS;
+    S.hold = true;
+  }
+  else
+  {
+    wait = jitter(BACKOFF_S[S.backoff] * 1000u);
+    if (S.backoff < sizeof(BACKOFF_S) - 1) S.backoff++;
+    // Fallback for a close code that did not arrive: a session that dies within seconds is treated
+    // like 4409 "replaced by another connection" and waits 30 s before the next attempt.
+    if (wasUp && ms < SHORT_SESSION_MS && wait < SHORT_SESSION_WAIT_MS) wait = SHORT_SESSION_WAIT_MS;
+  }
   S.nextAttempt = millis() + wait;
   Serial.printf("ws: kapandi (%s), %u ms sonra tekrar, oturum %u ms\n", why, (unsigned)wait, (unsigned)ms);
 }
@@ -429,10 +468,127 @@ static void doWsTest(const char *urlStr)
 // ---- WiFi / SNTP -----------------------------------------------------------------
 static bool s_sntpStarted;
 
+// net_wifi_try(): an attempt that is reported once (NE_WIFI_TRY).
+static struct
+{
+  bool active;
+  uint32_t start;
+} s_try;
+static volatile bool s_discSeen;   // a STA disconnect event arrived (any reason)
+static volatile uint32_t s_discMs; // millis() of the last one
+
+#define TRY_IGNORE_MS 1500  // a disconnect event this soon after begin() belongs to the previous link
+#define TRY_TIMEOUT_MS 20000
+
 static void onWifiEvent(arduino_event_id_t id, arduino_event_info_t)
 {
   if (id == ARDUINO_EVENT_WIFI_STA_GOT_IP) s_gotIpFlag = true;
-  else if (id == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) s_wifiLostFlag = true;
+  else if (id == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
+  {
+    s_wifiLostFlag = true;
+    s_discMs = millis();
+    s_discSeen = true;
+  }
+}
+
+static void tryService()
+{
+  if (!s_try.active) return;
+  uint32_t now = millis();
+  bool failed = false;
+  if (s_discSeen)
+  {
+    s_discSeen = false;
+    if ((int32_t)(s_discMs - s_try.start) >= TRY_IGNORE_MS) failed = true;
+  }
+  if (!failed && now - s_try.start > TRY_TIMEOUT_MS) failed = true;
+  if (failed)
+  {
+    s_try.active = false;
+    WiFi.disconnect(false);
+    Serial.println("wifi: deneme basarisiz");
+    post(NE_WIFI_TRY, 0);
+  }
+}
+
+// ---- scan ------------------------------------------------------------------------
+static bool s_scanning;
+static uint32_t s_scanStart;
+#define SCAN_TIMEOUT_MS 15000
+
+static void scanStart()
+{
+  WiFi.scanDelete();
+  if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED)
+  {
+    Serial.println("tarama: baslatilamadi");
+    post(NE_SCAN, -1);
+    return;
+  }
+  s_scanning = true;
+  s_scanStart = millis();
+}
+
+static void scanService()
+{
+  if (!s_scanning) return;
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING)
+  {
+    if (millis() - s_scanStart > SCAN_TIMEOUT_MS)
+    {
+      s_scanning = false;
+      WiFi.scanDelete();
+      post(NE_SCAN, -1);
+    }
+    return;
+  }
+  s_scanning = false;
+  if (n < 0)
+  {
+    WiFi.scanDelete();
+    post(NE_SCAN, -1);
+    return;
+  }
+  static NetScanItem tmp[SCAN_MAX];
+  int cnt = 0;
+  for (int i = 0; i < n; i++)
+  {
+    String ssid = WiFi.SSID(i);
+    if (ssid.length() == 0 || ssid.length() > 32) continue;
+    int rssi = WiFi.RSSI(i);
+    int dup = -1;
+    for (int k = 0; k < cnt; k++)
+      if (strcmp(tmp[k].ssid, ssid.c_str()) == 0) { dup = k; break; }
+    if (dup >= 0)
+    {
+      if (rssi > tmp[dup].rssi) tmp[dup].rssi = (int8_t)rssi;
+      continue;
+    }
+    if (cnt >= SCAN_MAX) continue;
+    snprintf(tmp[cnt].ssid, sizeof(tmp[cnt].ssid), "%s", ssid.c_str());
+    tmp[cnt].rssi = (int8_t)(rssi < -127 ? -127 : rssi);
+    tmp[cnt].secure = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+    cnt++;
+  }
+  WiFi.scanDelete();
+  for (int i = 1; i < cnt; i++) // strongest first
+  {
+    NetScanItem v = tmp[i];
+    int j = i - 1;
+    while (j >= 0 && tmp[j].rssi < v.rssi)
+    {
+      tmp[j + 1] = tmp[j];
+      j--;
+    }
+    tmp[j + 1] = v;
+  }
+  portENTER_CRITICAL(&s_mux);
+  memcpy(s_scanItems, tmp, sizeof(NetScanItem) * cnt);
+  s_scanCount = cnt;
+  portEXIT_CRITICAL(&s_mux);
+  Serial.printf("tarama: %d ag bulundu (%d benzersiz)\n", n, cnt);
+  post(NE_SCAN, cnt);
 }
 
 static void sntpCb(struct timeval *) { time_note_ntp(); }
@@ -452,7 +608,12 @@ static void wifiService()
       sntp_set_time_sync_notification_cb(sntpCb);
       configTzTime(TZ_ISTANBUL, "pool.ntp.org");
     }
-    S.nextAttempt = millis(); // wifi is back: do not sit out an old backoff
+    if (!S.hold) S.nextAttempt = millis(); // wifi is back: do not sit out an old backoff
+    if (s_try.active)
+    {
+      s_try.active = false;
+      post(NE_WIFI_TRY, 1);
+    }
   }
   if (WiFi.status() != WL_CONNECTED)
   {
@@ -475,6 +636,7 @@ static void handleCmd(NetCmd &c)
   switch (c.type)
   {
   case NC_WIFI:
+    s_try.active = false;
     WiFi.disconnect(false);
     setStatus(false, 0, "", net_status().wsUp);
     if (c.a && c.a[0])
@@ -483,6 +645,21 @@ static void handleCmd(NetCmd &c)
       WiFi.begin(c.a, c.b && c.b[0] ? c.b : nullptr);
     }
     break;
+  case NC_WIFI_TRY:
+    WiFi.disconnect(false);
+    setStatus(false, 0, "", net_status().wsUp);
+    if (c.a && c.a[0])
+    {
+      Serial.printf("wifi: \"%s\" agina baglaniliyor (kurulum)\n", c.a);
+      s_discSeen = false;
+      s_try.active = true;
+      s_try.start = millis();
+      WiFi.begin(c.a, c.b && c.b[0] ? c.b : nullptr);
+    }
+    break;
+  case NC_SCAN:
+    scanStart();
+    break;
   case NC_WS_START:
     if (S.ws) endAttempt(WD_LOST, 0, "yeniden baslatma");
     snprintf(S.url, sizeof(S.url), "%s", c.a);
@@ -490,6 +667,7 @@ static void handleCmd(NetCmd &c)
     if (url_parse(S.url, S.u) && S.u.ws && url_policy_ok(S.u))
     {
       S.wanted = true;
+      S.hold = false;
       S.backoff = 0;
       S.nextAttempt = millis();
     }
@@ -541,6 +719,8 @@ static void net_task(void *)
     NetCmd c;
     if (xQueueReceive(s_cmds, &c, pdMS_TO_TICKS(S.ws ? 4 : 50)) == pdTRUE) handleCmd(c);
     wifiService();
+    tryService();
+    scanService();
 
     if (S.wanted && !S.ws && net_status().wifiUp && (int32_t)(millis() - S.nextAttempt) >= 0) startAttempt();
     if (S.ws) pumpWs();

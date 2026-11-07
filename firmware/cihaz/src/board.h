@@ -23,6 +23,12 @@ struct BoardStats
 };
 BoardStats board_take_stats();
 
+// Panel path. Default (false): LVGL flushes each region straight to the panel (byte swap + QSPI write,
+// no framebuffer). true: legacy PSRAM canvas, whole 480x272 frame pushed after every change. The canvas is
+// allocated on the first enable and freed on disable; the screen is redrawn on change. Loop task only.
+void board_set_canvas(bool on);
+bool board_canvas();
+
 // Reallocates the LVGL draw buffer(s) at run time: one or two of 480 x lines x 2 bytes, internal DMA RAM
 // first, PSRAM otherwise. lines 8..272. On failure the old setup is kept and false is returned.
 // Call from the loop task only (never from inside an LVGL callback).
@@ -33,10 +39,10 @@ struct BoardDrawStats
   int lines;           // current buffer height
   bool dbl;            // two buffers
   bool psram;          // at least one buffer lives in PSRAM
-  uint32_t frames;     // canvas pushes to the panel (gfx->flush) since the last reset
+  uint32_t frames;     // direct path: LVGL refreshes; canvas path: canvas pushes (gfx->flush); since the last reset
   uint32_t renderUs;   // total LVGL render time (RENDER_START..RENDER_READY, includes flush cb)
   uint32_t flushCbUs;  // total time inside on_flush (canvas copy)
-  uint32_t pushUs;     // total time inside gfx->flush
+  uint32_t pushUs;     // direct path: panel write inside on_flush; canvas path: total time inside gfx->flush
 };
 void board_draw_stats(BoardDrawStats &out, bool reset);
 

@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include "fonts/fonts.h"
+#include "icons/icons.h"
 #include "ui_palette.h"
 #include "ui_screens.h"
 #include "ui_showcase.h"
@@ -9,15 +10,22 @@
 
 #define SCREEN_W 480
 #define SCREEN_H 272
-#define PAD 12
+#define ENROLL_WINDOW_S 60 // same as session.cpp; only scales the progress bar
 
 // ---- helpers -----------------------------------------------------------------------
 
-static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color, int radius)
+static lv_obj_t *plain(lv_obj_t *parent)
 {
   lv_obj_t *o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  return o;
+}
+
+static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color, int radius)
+{
+  lv_obj_t *o = plain(parent);
   lv_obj_set_pos(o, x, y);
   lv_obj_set_size(o, w, h);
   lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
@@ -25,6 +33,8 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, uint32_t colo
   lv_obj_set_style_radius(o, radius, 0);
   return o;
 }
+
+static lv_obj_t *disc(lv_obj_t *parent, int d, uint32_t color) { return box(parent, 0, 0, d, d, color, d / 2); }
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *text)
 {
@@ -45,6 +55,31 @@ static lv_obj_t *lineLabel(lv_obj_t *parent, const lv_font_t *font, uint32_t col
   return l;
 }
 
+// Wrapping label of a fixed width; the height follows the text.
+static lv_obj_t *wrapLabel(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int width, const char *text)
+{
+  lv_obj_t *l = label(parent, font, color, text);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_width(l, width);
+  return l;
+}
+
+static lv_obj_t *icon(lv_obj_t *parent, const lv_image_dsc_t *img, uint32_t color)
+{
+  lv_obj_t *im = lv_image_create(parent);
+  lv_image_set_src(im, img);
+  // A8 images take their color from the image recolor style.
+  lv_obj_set_style_image_recolor(im, lv_color_hex(color), 0);
+  lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
+  return im;
+}
+
+static void flex(lv_obj_t *o, lv_flex_flow_t flow, lv_flex_align_t main, lv_flex_align_t cross)
+{
+  lv_obj_set_flex_flow(o, flow);
+  lv_obj_set_flex_align(o, main, cross, cross);
+}
+
 static void setText(lv_obj_t *l, char *cache, size_t cap, const char *text)
 {
   if (strncmp(cache, text, cap) == 0) return;
@@ -54,6 +89,13 @@ static void setText(lv_obj_t *l, char *cache, size_t cap, const char *text)
 
 static void setColor(lv_obj_t *o, uint32_t color) { lv_obj_set_style_bg_color(o, lv_color_hex(color), 0); }
 
+static void show(lv_obj_t *o, bool on)
+{
+  if (!o) return;
+  if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
 static int textWidth(const char *text, const lv_font_t *font)
 {
   lv_point_t sz;
@@ -61,253 +103,132 @@ static int textWidth(const char *text, const lv_font_t *font)
   return sz.x;
 }
 
+// First font of the list in which the text fits the width; the last one when none does.
+static const lv_font_t *fitFont(const char *text, int width, const lv_font_t *const *fonts, int n)
+{
+  for (int i = 0; i < n - 1; i++)
+    if (textWidth(text, fonts[i]) <= width) return fonts[i];
+  return fonts[n - 1];
+}
+
+// Thin bar: a track with a fill that is resized with setBarFill.
+static lv_obj_t *makeBar(lv_obj_t *parent, int x, int y, int w, int h, int radius, uint32_t track, uint32_t fill, lv_obj_t **fillOut)
+{
+  lv_obj_t *t = box(parent, x, y, w, h, track, radius);
+  lv_obj_set_style_clip_corner(t, true, 0);
+  *fillOut = box(t, 0, 0, 0, h, fill, radius);
+  return t;
+}
+
+static void setBarFill(lv_obj_t *fillObj, int fullW, int pct)
+{
+  if (!fillObj) return;
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  int w = fullW * pct / 100;
+  if (lv_obj_get_width(fillObj) != w) lv_obj_set_width(fillObj, w);
+}
+
 // ---- idle screen -------------------------------------------------------------------
 
-static lv_obj_t *s_bars[3];
-static lv_obj_t *s_wifiText;
-static lv_obj_t *s_dot;
-static lv_obj_t *s_serverText;
-static lv_obj_t *s_pending;
+static lv_obj_t *s_qrBox;
+static lv_obj_t *s_qrArea;
+static lv_obj_t *s_qrOverlay;
+static lv_obj_t *s_qrOverlayTitle;
+static lv_obj_t *s_qrOverlayIcon;
+static lv_obj_t *s_qrCaption;
 static lv_obj_t *s_clock;
 static lv_obj_t *s_date;
-static lv_obj_t *s_name;
-static lv_obj_t *s_noticeBox;
+static lv_obj_t *s_noticeDisc;
+static lv_obj_t *s_noticeIcon;
 static lv_obj_t *s_notice;
+static lv_obj_t *s_sub;
 
-static char c_wifi[16], c_server[24], c_pending[24], c_clock[8], c_date[40], c_name[56], c_notice[64];
+static lv_obj_t *s_name;
+static lv_obj_t *s_update;
+static lv_obj_t *s_pending;
+static lv_obj_t *s_wifiArc[3];
+static lv_obj_t *s_wifiDot;
+static lv_obj_t *s_wifiX;
+static lv_obj_t *s_wifiText;
+static lv_obj_t *s_srvDot;
+static lv_obj_t *s_srvText;
+
+static lv_obj_t *s_hold;
+static lv_obj_t *s_holdArc;
+
+static char c_wifi[16], c_server[24], c_pending[32], c_clock[8], c_date[40], c_name[56], c_notice[64], c_sub[48];
+static char c_qrCaption[32], c_qrTitle[32];
 static int s_lastLevel = -1;
 static int s_lastServer = -1;
+static bool s_online = true;
+static QrState s_qrState = QR_LIVE;
+static NoticeLevel s_noticeLevel = NOTICE_IDLE;
+static char s_devName[56];
 
 // ---- overlays ----------------------------------------------------------------------
 
+enum EnrMode : uint8_t
+{
+  ENR_WAIT,     // waiting for the card (KartTanimlama)
+  ENR_DONE,     // card assigned (KartAtandi)
+  ENR_CONFLICT, // card belongs to somebody else (KartCakisma)
+};
+
 // Panel state lives in plain variables; the objects exist only while the panel is open.
-static lv_obj_t *s_resPanel;
-static lv_obj_t *s_resTitle;
-static lv_obj_t *s_resSub1;
-static lv_obj_t *s_resSub2;
+static lv_obj_t *s_resBar;
+static lv_obj_t *s_resFill;
 static uint32_t s_resUntil;
+static uint32_t s_resStart;
+static uint32_t s_resDur;
+static int s_resFillPct = -1;
 static ResultView s_resView;
 
 static lv_obj_t *s_enrName;
 static lv_obj_t *s_enrSecs;
+static lv_obj_t *s_enrFill;
 static void (*s_cancelCb)();
 static char s_enrNameStr[56];
-static int s_enrSecsVal = 60;
+static int s_enrSecsVal = ENROLL_WINDOW_S;
+static EnrMode s_enrMode = ENR_WAIT;
+static bool s_enrByResult;   // opened by ui_show_result, not by the session: close it when the result is over
+static bool s_enrHidePending; // hide requested while "Kart atandı" is showing: close when its time is over
 
+static lv_obj_t *s_idName;
 static uint32_t s_idUntil;
+
+enum InfoKind : uint8_t
+{
+  INFO_NONE,
+  INFO_MAINT,
+  INFO_UPDATE,
+};
+static InfoKind s_infoKind = INFO_NONE;
+static int s_maintPct;
+static int s_maintSecs;
+static char s_updVersion[24];
+static lv_obj_t *s_maintPctLabel;
+static lv_obj_t *s_maintFill;
+static lv_obj_t *s_maintSecsLabel;
 
 static void on_cancel(lv_event_t *)
 {
   if (s_cancelCb) s_cancelCb();
 }
 
-// ---- panel builders ------------------------------------------------------------------
+// ---- Turkish suffixes ------------------------------------------------------------------
 
-static void panelBase(lv_obj_t *root, uint32_t color)
+struct Harmony
 {
-  lv_obj_set_style_bg_color(root, lv_color_hex(color), 0);
-  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-}
+  bool back;       // last vowel is a back vowel
+  bool haveVowel;
+  bool endsVowel;
+  uint32_t lastCp; // last code point
+};
 
-static void build_enroll(lv_obj_t *root)
+static Harmony harmony(const char *name)
 {
-  panelBase(root, pal::GROUND);
-  lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(root, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(root, PAD, 0);
-  lv_obj_set_style_pad_row(root, 2, 0);
-  label(root, &lv_font_b600_24, pal::ACCENT, T_ENROLL_TITLE);
-  s_enrName = lineLabel(root, &lv_font_b600_36, pal::TEXT, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
-  lv_label_set_text(s_enrName, s_enrNameStr);
-  s_enrSecs = label(root, &lv_font_sc600_92, pal::TEXT, "");
-  lv_label_set_text_fmt(s_enrSecs, "%d", s_enrSecsVal);
-  label(root, &lv_font_b600_20, pal::TEXT_MUTED, T_ENROLL_HINT);
-  lv_obj_t *btn = lv_button_create(root);
-  lv_obj_remove_style_all(btn);
-  lv_obj_set_size(btn, 200, lv_font_b600_24.line_height + 18);
-  lv_obj_set_style_bg_color(btn, lv_color_hex(pal::ERROR_BG), 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
-  lv_obj_set_style_radius(btn, 12, 0);
-  lv_obj_t *bl = label(btn, &lv_font_b600_24, pal::TEXT, T_ENROLL_CANCEL);
-  lv_obj_center(bl);
-  lv_obj_add_event_cb(btn, on_cancel, LV_EVENT_CLICKED, NULL);
-}
-
-static void destroyed_enroll()
-{
-  s_enrName = nullptr;
-  s_enrSecs = nullptr;
-}
-
-static void result_apply(lv_obj_t *root, const ResultView &v);
-
-static void build_result(lv_obj_t *root)
-{
-  s_resPanel = root;
-  panelBase(root, pal::IN_BG);
-  lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(root, PAD, 0);
-  lv_obj_set_style_pad_row(root, 4, 0);
-  s_resTitle = label(root, &lv_font_sc700_88, pal::TEXT, "");
-  lv_label_set_long_mode(s_resTitle, LV_LABEL_LONG_MODE_WRAP);
-  lv_obj_set_width(s_resTitle, SCREEN_W - 2 * PAD);
-  lv_obj_set_style_text_align(s_resTitle, LV_TEXT_ALIGN_CENTER, 0);
-  s_resSub1 = label(root, &lv_font_b600_36, pal::TEXT, "");
-  lv_label_set_long_mode(s_resSub1, LV_LABEL_LONG_MODE_WRAP);
-  lv_obj_set_width(s_resSub1, SCREEN_W - 2 * PAD);
-  lv_obj_set_style_text_align(s_resSub1, LV_TEXT_ALIGN_CENTER, 0);
-  s_resSub2 = label(root, &lv_font_b600_36, pal::TEXT, "");
-  lv_obj_set_width(s_resSub2, SCREEN_W - 2 * PAD);
-  lv_obj_set_style_text_align(s_resSub2, LV_TEXT_ALIGN_CENTER, 0);
-  result_apply(root, s_resView);
-}
-
-static void destroyed_result()
-{
-  s_resPanel = nullptr;
-  s_resTitle = nullptr;
-  s_resSub1 = nullptr;
-  s_resSub2 = nullptr;
-}
-
-static void build_identify(lv_obj_t *root)
-{
-  panelBase(root, pal::TEXT);
-  lv_obj_t *il = label(root, &lv_font_sc700_54, pal::GROUND, T_IDENTIFY);
-  lv_obj_center(il);
-}
-
-void ui_set_enroll_cancel_cb(void (*cb)()) { s_cancelCb = cb; }
-
-void ui_build()
-{
-  lv_obj_t *scr = lv_screen_active();
-  lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_color(scr, lv_color_hex(pal::GROUND), 0);
-  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-
-  // Status bar: boxes follow the font's line_height (the dotted I and cedilla stick out of the cap height).
-  const lv_font_t *barFont = &lv_font_b600_16;
-  int barH = barFont->line_height + 12;
-  lv_obj_t *bar = box(scr, 0, 0, SCREEN_W, barH, pal::SURFACE, 0);
-  for (int i = 0; i < 3; i++)
-  {
-    int h = 6 + i * 5;
-    s_bars[i] = box(bar, PAD + i * 7, (barH + 16) / 2 - h, 5, h, pal::LEGACY_BAR_OFF, 1);
-  }
-  s_wifiText = label(bar, barFont, pal::TEXT_MUTED, T_WIFI_NONE);
-  lv_obj_align(s_wifiText, LV_ALIGN_LEFT_MID, PAD + 28, 0);
-
-  s_dot = box(bar, 190, (barH - 10) / 2, 10, 10, pal::ERROR_BG, 5);
-  s_serverText = label(bar, barFont, pal::TEXT_MUTED, T_SERVER_DOWN);
-  lv_obj_align(s_serverText, LV_ALIGN_LEFT_MID, 206, 0);
-
-  char p0[24];
-  snprintf(p0, sizeof(p0), T_PENDING_FMT, 0u);
-  s_pending = label(bar, barFont, pal::TEXT_MUTED, p0);
-  lv_obj_align(s_pending, LV_ALIGN_RIGHT_MID, -PAD, 0);
-
-  // Clock.
-  s_clock = label(scr, &lv_font_sc600_92, pal::TEXT, T_CLOCK_UNSET);
-  lv_obj_align(s_clock, LV_ALIGN_TOP_MID, 0, barH + 6);
-  int y = barH + 6 + lv_font_sc600_92.line_height + 2;
-  s_date = lineLabel(scr, &lv_font_b600_20, pal::TEXT_MUTED, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
-  lv_obj_set_pos(s_date, PAD, y);
-  lv_label_set_text(s_date, T_DATE_UNSET);
-  y += lv_font_b600_20.line_height + 2;
-  s_name = lineLabel(scr, &lv_font_b500_18, pal::ACCENT, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
-  lv_obj_set_pos(s_name, PAD, y);
-
-  // Idle / notice line.
-  const lv_font_t *nf = &lv_font_b600_36;
-  int nh = nf->line_height + 14;
-  s_noticeBox = box(scr, PAD, SCREEN_H - PAD - nh, SCREEN_W - 2 * PAD, nh, pal::SURFACE, 12);
-  s_notice = lineLabel(s_noticeBox, nf, pal::ACCENT, SCREEN_W - 2 * PAD - 16, LV_TEXT_ALIGN_CENTER);
-  lv_obj_align(s_notice, LV_ALIGN_CENTER, 0, 0);
-  lv_label_set_text(s_notice, T_NOTICE_IDLE);
-
-  screens_register(SCR_ENROLL, {build_enroll, destroyed_enroll});
-  screens_register(SCR_RESULT, {build_result, destroyed_result});
-  screens_register(SCR_IDENTIFY, {build_identify, nullptr});
-#ifdef DEV_ALLOW_PLAINTEXT_LAN
-  ui_text_check();
-#endif
-}
-
-// ---- idle screen updates -------------------------------------------------------------
-
-void ui_set_status(int level, bool serverUp, uint32_t pending)
-{
-  if (level != s_lastLevel)
-  {
-    s_lastLevel = level;
-    static const char *names[] = {T_WIFI_NONE, T_WIFI_WEAK, T_WIFI_MEDIUM, T_WIFI_STRONG};
-    static const uint32_t colors[] = {pal::TEXT_MUTED, pal::OUT_BG, pal::TEXT, pal::ACCENT};
-    setText(s_wifiText, c_wifi, sizeof(c_wifi), names[level]);
-    lv_obj_set_style_text_color(s_wifiText, lv_color_hex(colors[level]), 0);
-    for (int i = 0; i < 3; i++) setColor(s_bars[i], i < level ? colors[level] : pal::LEGACY_BAR_OFF);
-  }
-  if ((int)serverUp != s_lastServer)
-  {
-    s_lastServer = serverUp;
-    setColor(s_dot, serverUp ? pal::ACCENT : pal::ERROR_BG);
-    setText(s_serverText, c_server, sizeof(c_server), serverUp ? T_SERVER_UP : T_SERVER_DOWN);
-    lv_obj_set_style_text_color(s_serverText, lv_color_hex(serverUp ? pal::TEXT : pal::TEXT_MUTED), 0);
-  }
-  char b[24];
-  snprintf(b, sizeof(b), T_PENDING_FMT, (unsigned)pending);
-  if (strcmp(b, c_pending) != 0)
-  {
-    setText(s_pending, c_pending, sizeof(c_pending), b);
-    lv_obj_set_style_text_color(s_pending, lv_color_hex(pending ? pal::OUT_BG : pal::TEXT_MUTED), 0);
-  }
-}
-
-void ui_set_clock(bool known, const struct tm &t)
-{
-  static const char *days[] = {T_DAY_SUN, T_DAY_MON, T_DAY_TUE, T_DAY_WED, T_DAY_THU, T_DAY_FRI, T_DAY_SAT};
-  static const char *months[] = {T_MONTH_JAN, T_MONTH_FEB, T_MONTH_MAR, T_MONTH_APR, T_MONTH_MAY, T_MONTH_JUN,
-                                 T_MONTH_JUL, T_MONTH_AUG, T_MONTH_SEP, T_MONTH_OCT, T_MONTH_NOV, T_MONTH_DEC};
-  char hm[8], dl[40];
-  if (known)
-  {
-    snprintf(hm, sizeof(hm), "%02d:%02d", t.tm_hour, t.tm_min);
-    snprintf(dl, sizeof(dl), T_DATE_FMT, t.tm_mday, months[t.tm_mon % 12], t.tm_year + 1900, days[t.tm_wday % 7]);
-  }
-  else
-  {
-    snprintf(hm, sizeof(hm), "%s", T_CLOCK_UNSET);
-    snprintf(dl, sizeof(dl), "%s", T_DATE_UNSET);
-  }
-  setText(s_clock, c_clock, sizeof(c_clock), hm);
-  setText(s_date, c_date, sizeof(c_date), dl);
-}
-
-void ui_set_device_name(const char *name) { setText(s_name, c_name, sizeof(c_name), name ? name : ""); }
-
-void ui_set_notice(NoticeLevel level, const char *text)
-{
-  uint32_t bg = pal::SURFACE, fg = pal::ACCENT;
-  switch (level)
-  {
-  case NOTICE_INFO: fg = pal::TEXT; break;
-  case NOTICE_WARN: bg = pal::OUT_BG; fg = pal::OUT_TEXT; break;
-  case NOTICE_ERROR: bg = pal::ERROR_BG; fg = pal::TEXT; break;
-  default: break;
-  }
-  setColor(s_noticeBox, bg);
-  lv_obj_set_style_text_color(s_notice, lv_color_hex(fg), 0);
-  setText(s_notice, c_notice, sizeof(c_notice), text);
-}
-
-// ---- result overlay --------------------------------------------------------------------
-
-// Dative suffix for a Turkish name with vowel harmony: "Ahmet Yılmaz'a", "Ayşe Demir'e", "Ayşe'ye".
-static void dative(const char *name, char *out, size_t cap)
-{
-  bool back = false, haveVowel = false, endsVowel = false;
+  Harmony h = {false, false, false, 0};
   const unsigned char *p = (const unsigned char *)name;
   while (*p)
   {
@@ -322,84 +243,876 @@ static void dative(const char *name, char *out, size_t cap)
                    cp == 0xDC;
     if (isBack || isFront)
     {
-      haveVowel = true;
-      back = isBack;
+      h.haveVowel = true;
+      h.back = isBack;
     }
-    endsVowel = isBack || isFront;
+    h.endsVowel = isBack || isFront;
+    h.lastCp = cp;
     p += n;
   }
-  const char *suffix = back || !haveVowel ? "a" : "e";
-  snprintf(out, cap, "%s'%s%s", name, endsVowel ? "y" : "", suffix);
+  return h;
 }
 
-static void result_apply(lv_obj_t *root, const ResultView &v)
+// Dative suffix with vowel harmony: "Ahmet Yılmaz'a", "Ayşe Demir'e", "Ayşe'ye".
+[[maybe_unused]] static void dative(const char *name, char *out, size_t cap)
 {
-  uint32_t bg = pal::ERROR_BG, fg = pal::TEXT;
-  const char *title = "";
-  char sub1[96] = "";
-  const char *sub2 = v.time;
-  // Title fonts carry only the letters of ui_text.h; see fonts/build_fonts.ps1.
+  Harmony h = harmony(name);
+  const char *suffix = h.back || !h.haveVowel ? "a" : "e";
+  snprintf(out, cap, "%s'%s%s", name, h.endsVowel ? "y" : "", suffix);
+}
+
+// Ablative suffix with vowel harmony and consonant hardening: "Mehmet Kaya'dan", "Ayşe Demir'den", "Ahmet'ten", "Filiz'den".
+static void ablative(const char *name, char *out, size_t cap)
+{
+  Harmony h = harmony(name);
+  uint32_t c = h.lastCp;
+  if (c >= 'A' && c <= 'Z') c += 32;
+  bool hard = !h.endsVowel && (c == 'f' || c == 's' || c == 't' || c == 'k' || c == 'h' || c == 'p' || c == 0xE7 /* ç */ ||
+                               c == 0xC7 /* Ç */ || c == 0x15F /* ş */ || c == 0x15E /* Ş */);
+  snprintf(out, cap, "%s'%s%s", name, hard ? "t" : "d", h.back || !h.haveVowel ? "an" : "en");
+}
+
+// ---- idle layout -------------------------------------------------------------------------
+
+// The text block of the idle screen is centred in the area right of the QR card; its width follows the texts.
+static void layoutIdle()
+{
+  const lv_font_t *cf = &lv_font_sc600_92;
+  const lv_font_t *df = &lv_font_b500_20;
+  const lv_font_t *nf = &lv_font_b600_23;
+  const lv_font_t *sf = &lv_font_b400_15;
+  const int colX = 208, colW = 256, indent = 46, clockH = 85; // 92 px * 0.92 line height of the design
+
+  bool subOn = s_noticeLevel == NOTICE_IDLE;
+  const char *sub = s_online ? T_IDLE_SUB_ONLINE : T_IDLE_SUB_OFFLINE;
+  int w = textWidth("00:00", cf);
+  int nw = indent + textWidth(c_notice, nf);
+  if (nw > w) w = nw;
+  if (subOn)
+  {
+    int sw = indent + textWidth(sub, sf);
+    if (sw > w) w = sw;
+  }
+  if (w > colW) w = colW;
+  int x = colX + (colW - w) / 2;
+
+  int total = clockH + 4 + df->line_height + 22 + 36 + (subOn ? 4 + sf->line_height : 0);
+  int top = 16 + (212 - total) / 2;
+  if (top < 8) top = 8;
+
+  lv_obj_set_pos(s_clock, x, top - (cf->line_height - clockH) / 2);
+  int y = top + clockH + 4;
+  lv_obj_set_pos(s_date, x, y);
+  y += df->line_height + 22;
+  lv_obj_set_pos(s_noticeDisc, x, y);
+  lv_obj_set_pos(s_notice, x + indent, y + (36 - nf->line_height) / 2);
+  lv_obj_set_width(s_notice, w - indent);
+  y += 36 + 4;
+  setText(s_sub, c_sub, sizeof(c_sub), sub);
+  lv_obj_set_pos(s_sub, x + indent, y);
+  lv_obj_set_width(s_sub, w - indent);
+  show(s_sub, subOn);
+}
+
+static void applyHoldProgress(int pct)
+{
+  if (!s_hold) return;
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  show(s_hold, pct > 0);
+  if (pct > 0) lv_arc_set_value(s_holdArc, pct);
+}
+
+// ---- enrolment panels --------------------------------------------------------------------
+
+static void enroll_fill(lv_obj_t *root);
+
+static lv_obj_t *enrollTopBar(lv_obj_t *root, bool withPill)
+{
+  lv_obj_t *bar = box(root, 0, 0, SCREEN_W, 44, pal::ON_ACCENT, 0);
+  lv_obj_t *left = plain(bar);
+  lv_obj_set_size(left, LV_SIZE_CONTENT, 44);
+  lv_obj_set_pos(left, 16, 0);
+  flex(left, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(left, 8, 0);
+  icon(left, &img_card_18, pal::ACCENT);
+  label(left, &lv_font_b600_16, pal::ICON_LIGHT, T_ENROLL_TITLE);
+  if (withPill)
+  {
+    lv_obj_t *pill = plain(bar);
+    lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(pal::ACCENT), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(pill, 12, 0);
+    lv_obj_set_style_pad_hor(pill, 10, 0);
+    lv_obj_set_style_pad_ver(pill, 3, 0);
+    char b[24];
+    snprintf(b, sizeof(b), T_ENROLL_SECS_FMT, s_enrSecsVal);
+    s_enrSecs = label(pill, &lv_font_b600_15, pal::GROUND, b);
+    lv_obj_align(pill, LV_ALIGN_RIGHT_MID, -16, 0);
+  }
+  return bar;
+}
+
+static void enrollProgress(lv_obj_t *root)
+{
+  makeBar(root, 0, 44, SCREEN_W, 4, 0, pal::BUTTON_BG, pal::ACCENT, &s_enrFill);
+  setBarFill(s_enrFill, SCREEN_W, s_enrSecsVal * 100 / ENROLL_WINDOW_S);
+}
+
+static void enrollCancelButton(lv_obj_t *root)
+{
+  const lv_font_t *f = &lv_font_b600_17;
+  int w = textWidth(T_ENROLL_CANCEL, f) + 36;
+  if (w < 112) w = 112;
+  lv_obj_t *btn = lv_button_create(root);
+  lv_obj_remove_style_all(btn);
+  lv_obj_set_size(btn, w, 44);
+  lv_obj_set_pos(btn, SCREEN_W - 16 - w, SCREEN_H - 14 - 44);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(pal::BUTTON_BG), 0);
+  lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_STATE_PRESSED);
+  lv_obj_set_style_border_width(btn, 2, 0);
+  lv_obj_set_style_border_color(btn, lv_color_hex(pal::OUTLINE), 0);
+  lv_obj_set_style_radius(btn, 8, 0);
+  lv_obj_t *bl = label(btn, f, pal::TEXT, T_ENROLL_CANCEL);
+  lv_obj_center(bl);
+  lv_obj_add_event_cb(btn, on_cancel, LV_EVENT_CLICKED, NULL);
+}
+
+// Row of a round icon and a text column, centred in the given band.
+static lv_obj_t *enrollBody(lv_obj_t *root, int y, int h, int gap)
+{
+  lv_obj_t *row = plain(root);
+  lv_obj_set_pos(row, 0, y);
+  lv_obj_set_size(row, SCREEN_W, h);
+  flex(row, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_hor(row, 22, 0);
+  lv_obj_set_style_pad_column(row, gap, 0);
+  return row;
+}
+
+static lv_obj_t *textColumn(lv_obj_t *row, int width, int gap)
+{
+  lv_obj_t *col = plain(row);
+  lv_obj_set_size(col, width, LV_SIZE_CONTENT);
+  flex(col, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+  lv_obj_set_style_pad_row(col, gap, 0);
+  return col;
+}
+
+static void enroll_wait(lv_obj_t *root)
+{
+  enrollTopBar(root, true);
+  enrollProgress(root);
+  lv_obj_t *row = enrollBody(root, 48, SCREEN_H - 48 - 58, 22);
+  lv_obj_t *outer = disc(row, 116, pal::ENROLL_ICON_OUTER_BG);
+  lv_obj_t *inner = disc(outer, 84, pal::ENROLL_ICON_INNER_BG);
+  lv_obj_center(inner);
+  lv_obj_center(icon(inner, &img_card_tap_46, pal::ACCENT));
+  int colW = SCREEN_W - 22 - 116 - 22 - 22;
+  lv_obj_t *col = textColumn(row, colW, 6);
+  s_enrName = lineLabel(col, &lv_font_b600_32, pal::TEXT, colW, LV_TEXT_ALIGN_LEFT);
+  lv_label_set_text(s_enrName, s_enrNameStr);
+  wrapLabel(col, &lv_font_b500_19, pal::TEXT_SECONDARY, colW, T_ENROLL_SUB);
+  lv_obj_t *note = wrapLabel(col, &lv_font_b400_14, pal::TEXT_MUTED, colW, T_ENROLL_NOTE);
+  lv_obj_set_style_margin_top(note, 4, 0);
+  enrollCancelButton(root);
+}
+
+static void enroll_done(lv_obj_t *root)
+{
+  enrollTopBar(root, false);
+  const lv_font_t *footF = &lv_font_b400_13;
+  int footH = footF->line_height + 14;
+  lv_obj_t *row = enrollBody(root, 44, SCREEN_H - 44 - footH, 22);
+  lv_obj_t *check = disc(row, 104, pal::IN_BG);
+  lv_obj_center(icon(check, &img_check_54, pal::ON_COLOR));
+  int colW = SCREEN_W - 22 - 104 - 22 - 22;
+  lv_obj_t *col = textColumn(row, colW, 6);
+  label(col, &lv_font_sc700_40, pal::TEXT, T_ENROLLED_TITLE);
+  lv_obj_t *nm = lineLabel(col, &lv_font_b600_26, pal::TEXT, colW, LV_TEXT_ALIGN_LEFT);
+  lv_label_set_text(nm, s_resView.name);
+  lv_obj_t *note = wrapLabel(col, &lv_font_b400_15, pal::TEXT_MUTED, colW, T_ENROLLED_NOTE);
+  lv_obj_set_style_margin_top(note, 4, 0);
+  lv_obj_t *foot = label(root, footF, pal::TEXT_MUTED, T_ENROLLED_FOOT);
+  lv_obj_set_pos(foot, 16, SCREEN_H - 14 - footF->line_height);
+}
+
+static void enroll_conflict(lv_obj_t *root)
+{
+  enrollTopBar(root, true);
+  enrollProgress(root);
+  lv_obj_t *row = enrollBody(root, 48, SCREEN_H - 48 - 58, 20);
+  lv_obj_t *warn = disc(row, 92, pal::ERROR_BG);
+  lv_obj_center(icon(warn, &img_warning_44, pal::ON_COLOR));
+  int colW = SCREEN_W - 22 - 92 - 20 - 22;
+  lv_obj_t *col = textColumn(row, colW, 5);
+  label(col, &lv_font_b600_24, pal::TEXT, T_CONFLICT_TITLE);
+  char abl[96];
+  if (s_resView.name[0])
+  {
+    lv_obj_t *nm = lineLabel(col, &lv_font_b700_22, pal::ERROR_TEXT, colW, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_text(nm, s_resView.name);
+    ablative(s_resView.name, abl, sizeof(abl));
+  }
+  else snprintf(abl, sizeof(abl), "%s", T_CONFLICT_SOMEONE_ABL);
+  char note[200];
+  snprintf(note, sizeof(note), T_CONFLICT_NOTE_FMT, abl);
+  lv_obj_t *nl = wrapLabel(col, &lv_font_b400_15, pal::TEXT_MUTED, colW, note);
+  lv_obj_set_style_margin_top(nl, 4, 0);
+  enrollCancelButton(root);
+}
+
+// Pointers are reset first: the children of the previous mode are deleted here.
+static void enroll_fill(lv_obj_t *root)
+{
+  lv_obj_clean(root);
+  s_enrName = nullptr;
+  s_enrSecs = nullptr;
+  s_enrFill = nullptr;
+  lv_obj_set_style_bg_color(root, lv_color_hex(pal::GROUND), 0);
+  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+  switch (s_enrMode)
+  {
+  case ENR_DONE: enroll_done(root); break;
+  case ENR_CONFLICT: enroll_conflict(root); break;
+  default: enroll_wait(root); break;
+  }
+}
+
+static void build_enroll(lv_obj_t *root) { enroll_fill(root); }
+
+static void destroyed_enroll()
+{
+  s_enrName = nullptr;
+  s_enrSecs = nullptr;
+  s_enrFill = nullptr;
+}
+
+// ---- result panel ------------------------------------------------------------------------
+
+struct ResSpec
+{
+  uint32_t bg, bar, fill, disc, ink, sub;
+  const lv_image_dsc_t *icon;
+  int discD;
+  int hdrH;
+  const lv_font_t *titleFont;
+  const char *title;
+  const char *head;
+  const char *note;
+};
+
+static void result_build(lv_obj_t *root, const ResultView &v)
+{
+  lv_obj_clean(root);
+  s_resBar = nullptr;
+  s_resFill = nullptr;
+  s_resFillPct = -1;
+
+  char nameBuf[64];
+  snprintf(nameBuf, sizeof(nameBuf), "%s", v.name);
+  char subBuf[64] = "";
+  bool person = false;
+  bool isIO = false;
+  int nameMt = 16, noteMt = 8;
+  const lv_font_t *const nameFonts[] = {&lv_font_b600_36, &lv_font_b600_30, &lv_font_b600_26};
+  int nameFrom = 0;
+
+  ResSpec r = {pal::ERROR_BG, pal::ERROR_BAR, pal::ON_COLOR, pal::ERROR_ICON_BG, pal::ON_COLOR, pal::ERROR_SUB_TEXT,
+               &img_close_38, 62, 62, &lv_font_sc700_54, T_RESULT_UNKNOWN, T_RESULT_UNKNOWN_HEAD, T_RESULT_UNKNOWN_NOTE};
   switch (v.kind)
   {
-  case RES_IN: bg = pal::IN_BG; title = T_RESULT_IN; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_OUT: bg = pal::OUT_BG; fg = pal::OUT_TEXT; title = T_RESULT_OUT; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_UNKNOWN: title = T_RESULT_UNKNOWN; break;
-  case RES_INACTIVE: title = T_RESULT_INACTIVE; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_ENROLLED: bg = pal::IN_BG; title = T_RESULT_ENROLLED; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_CONFLICT:
-  {
-    title = T_RESULT_CONFLICT;
-    char d[80];
-    dative(v.name, d, sizeof(d));
-    snprintf(sub1, sizeof(sub1), T_RESULT_CONFLICT_FMT, d);
+  case RES_IN:
+    r = {pal::IN_BG, pal::IN_BAR, pal::ON_COLOR, pal::IN_ICON_BG, pal::ON_COLOR, pal::IN_SUB_TEXT, &img_check_44, 78, 84,
+         &lv_font_sc700_88, T_RESULT_IN, nullptr, nullptr};
+    isIO = true;
+    person = true;
+    if (v.time[0]) snprintf(subBuf, sizeof(subBuf), T_RESULT_IN_SUB_FMT, v.time);
     break;
-  }
-  case RES_SAVED: bg = pal::LEGACY_SAVED; title = T_RESULT_SAVED; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_SAVED_SUB); break;
-  case RES_RANDOM: title = T_RESULT_RANDOM; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_RANDOM_SUB); break;
-  case RES_QUEUE_FULL: title = T_RESULT_QUEUE_FULL; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_QUEUE_FULL_SUB); break;
-  case RES_QUEUE_ERROR: title = T_RESULT_QUEUE_ERROR; break;
-  case RES_UNPAIRED: title = T_RESULT_UNPAIRED; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_UNPAIRED_SUB); break;
+  case RES_OUT:
+    r = {pal::OUT_BG, pal::OUT_BAR, pal::OUT_TEXT, pal::OUT_ICON_BG, pal::OUT_TEXT, pal::OUT_SUB_TEXT, &img_logout_40, 78, 84,
+         &lv_font_sc700_88, T_RESULT_OUT, nullptr, nullptr};
+    isIO = true;
+    person = true;
+    if (v.time[0]) snprintf(subBuf, sizeof(subBuf), T_RESULT_OUT_SUB_FMT, v.time);
+    break;
+  case RES_SAVED:
+    r = {pal::SAVED_BG, pal::SAVED_BAR, pal::ON_COLOR, pal::SAVED_ICON_BG, pal::ON_COLOR, pal::SAVED_SUB_TEXT, &img_inbox_36, 70, 70,
+         &lv_font_sc700_66, T_RESULT_SAVED, T_RESULT_SAVED_HEAD, T_RESULT_SAVED_NOTE};
+    if (v.time[0]) snprintf(subBuf, sizeof(subBuf), T_RESULT_SAVED_TIME_FMT, v.time);
+    break;
+  case RES_INACTIVE:
+    r.icon = &img_user_x_36;
+    r.title = T_RESULT_INACTIVE;
+    r.head = nullptr;
+    r.note = T_RESULT_INACTIVE_NOTE;
+    person = true;
+    nameMt = 20;
+    noteMt = 10;
+    nameFrom = 1; // 30 px first
+    break;
+  case RES_RANDOM:
+    r.icon = &img_card_off_36;
+    r.titleFont = &lv_font_sc700_40;
+    r.title = T_RESULT_RANDOM;
+    r.head = T_RESULT_RANDOM_HEAD;
+    r.note = T_RESULT_RANDOM_NOTE;
+    break;
+  case RES_QUEUE_FULL:
+    r = {pal::DEVICE_WARN_BG, pal::DEVICE_WARN_BAR, pal::ON_COLOR, pal::DEVICE_WARN_ICON_BG, pal::ON_COLOR, pal::DEVICE_WARN_SUB_TEXT,
+         &img_inbox_36, 62, 62, &lv_font_sc700_54, T_RESULT_QUEUE_FULL, T_RESULT_QUEUE_HEAD, T_RESULT_QUEUE_FULL_NOTE};
+    break;
+  case RES_QUEUE_ERROR:
+    r = {pal::DEVICE_WARN_BG, pal::DEVICE_WARN_BAR, pal::ON_COLOR, pal::DEVICE_WARN_ICON_BG, pal::ON_COLOR, pal::DEVICE_WARN_SUB_TEXT,
+         &img_warning_36, 62, 62, &lv_font_sc700_54, T_RESULT_QUEUE_ERROR, T_RESULT_QUEUE_HEAD, T_RESULT_QUEUE_ERROR_NOTE};
+    break;
+  case RES_UNPAIRED:
+    r = {pal::DEVICE_WARN_BG, pal::DEVICE_WARN_BAR, pal::ON_COLOR, pal::DEVICE_WARN_ICON_BG, pal::ON_COLOR, pal::DEVICE_WARN_SUB_TEXT,
+         &img_unlink_36, 62, 62, &lv_font_sc700_54, T_RESULT_UNPAIRED, T_RESULT_UNPAIRED_HEAD, T_RESULT_UNPAIRED_NOTE};
+    break;
+  default: break; // RES_UNKNOWN keeps the defaults; ENROLLED / CONFLICT never get here
   }
 
-  const lv_font_t *tf = &lv_font_sc700_88;
-  if (v.kind != RES_IN && v.kind != RES_OUT)
+  const int innerW = SCREEN_W - 52;
+  setColor(root, r.bg);
+  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+  flex(root, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+  lv_obj_set_style_pad_hor(root, 26, 0);
+  lv_obj_set_style_pad_top(root, isIO ? 22 : 24, 0);
+  lv_obj_set_style_pad_row(root, 0, 0);
+
+  // Header: title left, round icon right. A title that does not fit drops to the 40 px font.
+  lv_obj_t *hdr = plain(root);
+  lv_obj_set_size(hdr, innerW, r.hdrH);
+  lv_obj_add_flag(hdr, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+  flex(hdr, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER);
+  const lv_font_t *tf = r.titleFont;
+  int titleSpace = innerW - r.discD - 12;
+  if (tf == &lv_font_sc700_54 && textWidth(r.title, tf) + 6 > titleSpace) tf = &lv_font_sc700_40;
+  lv_obj_t *tl = label(hdr, tf, r.ink, r.title);
+  lv_obj_set_style_text_letter_space(tl, 1, 0);
+  lv_obj_t *dc = disc(hdr, r.discD, r.disc);
+  lv_obj_center(icon(dc, r.icon, r.ink));
+
+  if (person)
   {
-    tf = &lv_font_sc700_54;
-    if (textWidth(title, tf) > SCREEN_W - 2 * PAD - 8) tf = &lv_font_sc700_40;
+    const lv_font_t *nf = fitFont(nameBuf, innerW, nameFonts + nameFrom, 3 - nameFrom);
+    lv_obj_t *nl = lineLabel(root, nf, r.ink, innerW, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_text(nl, nameBuf);
+    lv_obj_set_style_margin_top(nl, nameMt, 0);
   }
-  setColor(root, bg);
-  lv_obj_set_style_text_font(s_resTitle, tf, 0);
-  lv_obj_set_style_text_color(s_resTitle, lv_color_hex(fg), 0);
-  lv_label_set_text(s_resTitle, title);
+  if (r.head)
+  {
+    lv_obj_t *hl = wrapLabel(root, &lv_font_b600_24, r.ink, innerW, r.head);
+    lv_obj_set_style_margin_top(hl, 22, 0);
+  }
+  if (r.note)
+  {
+    lv_obj_t *nl = wrapLabel(root, &lv_font_b500_18, r.sub, innerW, r.note);
+    lv_obj_set_style_margin_top(nl, noteMt, 0);
+  }
+  if (subBuf[0])
+  {
+    // Entry / exit: the greeting under the name. Saved: the time under the note.
+    lv_obj_t *sl = wrapLabel(root, isIO ? &lv_font_b500_21 : &lv_font_b400_16, r.sub, innerW, subBuf);
+    lv_obj_set_style_margin_top(sl, isIO ? 8 : 12, 0);
+  }
 
-  // Long names drop to the smaller font before they wrap.
-  const lv_font_t *sf = &lv_font_b600_36;
-  if ((v.kind == RES_IN || v.kind == RES_OUT || v.kind == RES_ENROLLED || v.kind == RES_INACTIVE) &&
-      textWidth(sub1, sf) > SCREEN_W - 2 * PAD - 8)
-    sf = &lv_font_b600_24;
-  if (v.kind == RES_SAVED || v.kind == RES_RANDOM || v.kind == RES_QUEUE_FULL || v.kind == RES_UNPAIRED) sf = &lv_font_b600_24;
-  lv_obj_set_style_text_font(s_resSub1, sf, 0);
-  lv_obj_set_style_text_color(s_resSub1, lv_color_hex(fg), 0);
-  lv_label_set_text(s_resSub1, sub1);
-  if (sub1[0]) lv_obj_remove_flag(s_resSub1, LV_OBJ_FLAG_HIDDEN);
-  else lv_obj_add_flag(s_resSub1, LV_OBJ_FLAG_HIDDEN);
+  s_resBar = makeBar(root, 0, SCREEN_H - 6, SCREEN_W, 6, 0, r.bar, r.fill, &s_resFill);
+  lv_obj_add_flag(s_resBar, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_width(s_resFill, SCREEN_W);
+}
 
-  lv_obj_set_style_text_color(s_resSub2, lv_color_hex(fg), 0);
-  lv_label_set_text(s_resSub2, sub2);
-  if (sub2[0]) lv_obj_remove_flag(s_resSub2, LV_OBJ_FLAG_HIDDEN);
-  else lv_obj_add_flag(s_resSub2, LV_OBJ_FLAG_HIDDEN);
+static void build_result(lv_obj_t *root) { result_build(root, s_resView); }
+
+static void destroyed_result()
+{
+  s_resBar = nullptr;
+  s_resFill = nullptr;
+}
+
+// ---- identify -----------------------------------------------------------------------------
+
+static void on_identify_tap(lv_event_t *) { ui_identify(false); }
+
+static void build_identify(lv_obj_t *root)
+{
+  lv_obj_set_style_bg_color(root, lv_color_hex(pal::ACCENT), 0);
+  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+  flex(root, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_hor(root, 26, 0);
+  lv_obj_set_style_pad_ver(root, 20, 0);
+  lv_obj_set_style_pad_row(root, 12, 0);
+  lv_obj_t *dc = disc(root, 70, pal::ON_ACCENT);
+  lv_obj_center(icon(dc, &img_speaker_38, pal::ACCENT));
+  lv_obj_t *t = label(root, &lv_font_sc700_54, pal::ON_ACCENT, T_IDENTIFY);
+  lv_obj_set_style_text_letter_space(t, 1, 0);
+  s_idName = lineLabel(root, &lv_font_b600_20, pal::ON_ACCENT, SCREEN_W - 52, LV_TEXT_ALIGN_CENTER);
+  lv_label_set_text(s_idName, s_devName);
+  wrapLabel(root, &lv_font_b400_15, pal::BUTTON_BG, SCREEN_W - 52, T_IDENTIFY_SUB);
+  lv_obj_set_style_text_align(lv_obj_get_child(root, -1), LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_event_cb(root, on_identify_tap, LV_EVENT_CLICKED, NULL);
+}
+
+static void destroyed_identify() { s_idName = nullptr; }
+
+// ---- info screens --------------------------------------------------------------------------
+
+static void info_fill(lv_obj_t *root)
+{
+  lv_obj_clean(root);
+  s_maintPctLabel = nullptr;
+  s_maintFill = nullptr;
+  s_maintSecsLabel = nullptr;
+  lv_obj_set_style_bg_color(root, lv_color_hex(pal::GROUND), 0);
+  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+  flex(root, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+  lv_obj_set_style_pad_hor(root, 26, 0);
+  lv_obj_set_style_pad_row(root, 0, 0);
+  const int innerW = SCREEN_W - 52;
+
+  if (s_infoKind == INFO_MAINT)
+  {
+    lv_obj_set_style_pad_top(root, 24, 0);
+    lv_obj_set_style_pad_bottom(root, 20, 0);
+    lv_obj_t *hdr = plain(root);
+    lv_obj_set_size(hdr, innerW, LV_SIZE_CONTENT);
+    flex(hdr, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START);
+    lv_obj_t *left = plain(hdr);
+    lv_obj_set_size(left, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    flex(left, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(left, 6, 0);
+    label(left, &lv_font_sc700_46, pal::TEXT, T_MAINT_TITLE);
+    label(left, &lv_font_b600_20, pal::TEXT, T_MAINT_SUB);
+    s_maintPctLabel = label(hdr, &lv_font_sc700_64, pal::ACCENT, "");
+    lv_obj_t *note = wrapLabel(root, &lv_font_b400_16, pal::TEXT_MUTED, innerW, T_MAINT_NOTE);
+    lv_obj_set_style_margin_top(note, 14, 0);
+    lv_obj_t *spacer = plain(root);
+    lv_obj_set_size(spacer, 1, 1);
+    lv_obj_set_flex_grow(spacer, 1);
+    lv_obj_t *bar = makeBar(root, 0, 0, innerW, 14, 7, pal::BUTTON_BG, pal::PRIMARY_BUTTON_BG, &s_maintFill);
+    (void)bar;
+    lv_obj_t *foot = plain(root);
+    lv_obj_set_size(foot, innerW, LV_SIZE_CONTENT);
+    lv_obj_set_style_margin_top(foot, 12, 0);
+    flex(foot, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER);
+    s_maintSecsLabel = label(foot, &lv_font_b600_16, pal::TEXT, "");
+    lv_obj_t *nc = plain(foot);
+    lv_obj_set_size(nc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    flex(nc, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(nc, 8, 0);
+    icon(nc, &img_display_off_20, pal::TEXT_MUTED);
+    label(nc, &lv_font_b400_16, pal::TEXT_MUTED, T_MAINT_NO_CARD);
+  }
+  else
+  {
+    lv_obj_set_style_pad_top(root, 24, 0);
+    lv_obj_set_style_pad_bottom(root, 18, 0);
+    lv_obj_t *hdr = plain(root);
+    lv_obj_set_size(hdr, innerW, 56);
+    flex(hdr, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(hdr, 14, 0);
+    lv_obj_t *dc = disc(hdr, 56, pal::UPDATE_ICON_BG);
+    lv_obj_center(icon(dc, &img_refresh_30, pal::OUT_BG));
+    lv_obj_t *ut = lineLabel(hdr, &lv_font_sc700_46, pal::OUT_BG, innerW - 70, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_text(ut, T_UPDATE_TITLE);
+    char b[96];
+    snprintf(b, sizeof(b), T_UPDATE_VERSION_FMT, s_updVersion);
+    lv_obj_t *ver = wrapLabel(root, &lv_font_b600_20, pal::TEXT, innerW, b);
+    lv_obj_set_style_margin_top(ver, 18, 0);
+    lv_obj_t *note = wrapLabel(root, &lv_font_b400_16, pal::TEXT_MUTED, innerW, T_UPDATE_NOTE);
+    lv_obj_set_style_margin_top(note, 6, 0);
+    lv_obj_t *spacer = plain(root);
+    lv_obj_set_size(spacer, 1, 1);
+    lv_obj_set_flex_grow(spacer, 1);
+    lv_obj_t *card = box(root, 0, 0, innerW, 44, pal::SURFACE, 8);
+    flex(card, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(card, 14, 0);
+    lv_obj_set_style_pad_column(card, 10, 0);
+    icon(card, &img_card_20, pal::ACCENT);
+    label(card, &lv_font_b600_15, pal::ACCENT, T_UPDATE_CARDS_OK);
+  }
+}
+
+static void maint_update()
+{
+  if (s_infoKind != INFO_MAINT || !s_maintPctLabel) return;
+  char b[24];
+  snprintf(b, sizeof(b), "%s%d", T_MAINT_PERCENT, s_maintPct);
+  lv_label_set_text(s_maintPctLabel, b);
+  snprintf(b, sizeof(b), T_MAINT_LEFT_FMT, s_maintSecs);
+  lv_label_set_text(s_maintSecsLabel, b);
+  setBarFill(s_maintFill, SCREEN_W - 52, s_maintPct);
+}
+
+static void build_info(lv_obj_t *root)
+{
+  // "Update required" must not block the admin long press on the standby screen below it.
+  if (s_infoKind == INFO_UPDATE) lv_obj_add_flag(root, LV_OBJ_FLAG_EVENT_BUBBLE);
+  info_fill(root);
+  maint_update();
+}
+
+static void destroyed_info()
+{
+  s_maintPctLabel = nullptr;
+  s_maintFill = nullptr;
+  s_maintSecsLabel = nullptr;
+}
+
+static void info_show(InfoKind kind)
+{
+  if (screens_is_open(SCR_INFO))
+  {
+    if (s_infoKind != kind)
+    {
+      s_infoKind = kind;
+      info_fill(screens_root(SCR_INFO));
+    }
+    return;
+  }
+  s_infoKind = kind;
+  screens_open(SCR_INFO);
+}
+
+static void info_hide(InfoKind kind)
+{
+  if (s_infoKind != kind) return;
+  s_infoKind = INFO_NONE;
+  screens_close(SCR_INFO);
+}
+
+void ui_show_maintenance(int pct, int secsLeft)
+{
+  s_maintPct = pct < 0 ? 0 : (pct > 100 ? 100 : pct);
+  s_maintSecs = secsLeft < 0 ? 0 : secsLeft;
+  info_show(INFO_MAINT);
+  maint_update();
+}
+
+void ui_hide_maintenance() { info_hide(INFO_MAINT); }
+
+void ui_show_update_required(const char *fwVersion)
+{
+  char v[24];
+  snprintf(v, sizeof(v), "%s", fwVersion ? fwVersion : "");
+  bool changed = strcmp(v, s_updVersion) != 0;
+  snprintf(s_updVersion, sizeof(s_updVersion), "%s", v);
+  bool wasOpen = s_infoKind == INFO_UPDATE && screens_is_open(SCR_INFO);
+  info_show(INFO_UPDATE);
+  if (wasOpen && changed) info_fill(screens_root(SCR_INFO));
+}
+
+void ui_hide_update_required() { info_hide(INFO_UPDATE); }
+
+// ---- build ------------------------------------------------------------------------------------
+
+void ui_set_enroll_cancel_cb(void (*cb)()) { s_cancelCb = cb; }
+
+static lv_obj_t *wifiGroup(lv_obj_t *parent)
+{
+  lv_obj_t *g = plain(parent);
+  lv_obj_set_size(g, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  flex(g, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(g, 5, 0);
+  lv_obj_t *ic = plain(g);
+  lv_obj_set_size(ic, 19, 17);
+  static const lv_image_dsc_t *const arcs[3] = {&img_wifi_arc1_17, &img_wifi_arc2_17, &img_wifi_arc3_17};
+  for (int i = 0; i < 3; i++) s_wifiArc[i] = icon(ic, arcs[i], pal::OUTLINE);
+  s_wifiDot = icon(ic, &img_wifi_dot_17, pal::OUTLINE);
+  s_wifiX = icon(ic, &img_close_12, pal::ERROR_TEXT);
+  lv_obj_set_pos(s_wifiX, 7, 5);
+  s_wifiText = label(g, &lv_font_b400_13, pal::TEXT_MUTED, T_WIFI_NONE);
+  return g;
+}
+
+static lv_obj_t *serverGroup(lv_obj_t *parent)
+{
+  lv_obj_t *g = plain(parent);
+  lv_obj_set_size(g, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  flex(g, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(g, 5, 0);
+  lv_obj_t *ic = plain(g);
+  lv_obj_set_size(ic, 16, 16);
+  lv_obj_add_flag(ic, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+  icon(ic, &img_server_16, pal::ICON_LIGHT);
+  s_srvDot = box(ic, 9, 9, 10, 10, pal::ERROR_ICON_BG, 5);
+  lv_obj_set_style_border_width(s_srvDot, 2, 0);
+  lv_obj_set_style_border_color(s_srvDot, lv_color_hex(pal::ON_ACCENT), 0);
+  s_srvText = label(g, &lv_font_b400_13, pal::ERROR_TEXT, T_SERVER_DOWN);
+  return g;
+}
+
+void ui_build()
+{
+  lv_obj_t *scr = lv_screen_active();
+  lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(scr, lv_color_hex(pal::GROUND), 0);
+  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+
+  // QR card: white, with an empty 162 px container the QR renderer fills.
+  s_qrBox = box(scr, 16, 16, 180, 180, pal::ON_COLOR, 10);
+  lv_obj_set_style_clip_corner(s_qrBox, true, 0);
+  s_qrArea = plain(s_qrBox);
+  lv_obj_set_pos(s_qrArea, 9, 9);
+  lv_obj_set_size(s_qrArea, 162, 162);
+  // Offline cover (drawn above whatever is in the QR area).
+  s_qrOverlay = box(s_qrBox, 0, 0, 180, 180, pal::GROUND, 0);
+  lv_obj_set_style_bg_opa(s_qrOverlay, (lv_opa_t)89, 0); // 35 %
+  lv_obj_t *oc = box(s_qrOverlay, 0, 0, 146, LV_SIZE_CONTENT, pal::GROUND, 8);
+  lv_obj_set_height(oc, LV_SIZE_CONTENT);
+  flex(oc, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_all(oc, 10, 0);
+  lv_obj_set_style_pad_row(oc, 4, 0);
+  lv_obj_center(oc);
+  s_qrOverlayIcon = icon(oc, &img_wifi_off_26, pal::ERROR_TEXT);
+  s_qrOverlayTitle = label(oc, &lv_font_b700_15, pal::TEXT, T_QR_OVERLAY_NO_SERVER);
+  lv_label_set_long_mode(s_qrOverlayTitle, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_width(s_qrOverlayTitle, 126);
+  lv_obj_set_style_text_align(s_qrOverlayTitle, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_t *os = label(oc, &lv_font_b400_12, pal::TEXT_MUTED, T_QR_OVERLAY_SUB);
+  lv_obj_set_width(os, 126);
+  lv_label_set_long_mode(os, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_style_text_align(os, LV_TEXT_ALIGN_CENTER, 0);
+  show(s_qrOverlay, false);
+
+  s_qrCaption = label(scr, &lv_font_b500_13, pal::TEXT_MUTED, T_QR_CAPTION_ON);
+  lv_label_set_long_mode(s_qrCaption, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_size(s_qrCaption, 180, lv_font_b500_13.line_height);
+  lv_obj_set_style_text_align(s_qrCaption, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(s_qrCaption, 16, 16 + 180 + 6);
+  snprintf(c_qrCaption, sizeof(c_qrCaption), "%s", T_QR_CAPTION_ON);
+  snprintf(c_qrTitle, sizeof(c_qrTitle), "%s", T_QR_OVERLAY_NO_SERVER);
+
+  // Clock block (positions are set by layoutIdle).
+  s_clock = label(scr, &lv_font_sc600_92, pal::TEXT, T_CLOCK_UNSET);
+  lv_obj_set_style_text_letter_space(s_clock, -1, 0);
+  s_date = label(scr, &lv_font_b500_20, pal::TEXT_SECONDARY, T_DATE_UNSET);
+  s_noticeDisc = disc(scr, 36, pal::BUTTON_BG);
+  s_noticeIcon = icon(s_noticeDisc, &img_card_tap_20, pal::ACCENT);
+  lv_obj_center(s_noticeIcon);
+  s_notice = lineLabel(scr, &lv_font_b600_23, pal::TEXT, 200, LV_TEXT_ALIGN_LEFT);
+  s_sub = lineLabel(scr, &lv_font_b400_15, pal::TEXT_MUTED, 200, LV_TEXT_ALIGN_LEFT);
+  setText(s_notice, c_notice, sizeof(c_notice), T_NOTICE_IDLE);
+  layoutIdle();
+
+  // Bottom bar.
+  lv_obj_t *bar = box(scr, 0, SCREEN_H - 30, SCREEN_W, 30, pal::ON_ACCENT, 0);
+  s_name = lineLabel(bar, &lv_font_b600_13, pal::ICON_LIGHT, 200, LV_TEXT_ALIGN_LEFT);
+  lv_obj_align(s_name, LV_ALIGN_LEFT_MID, 16, 0);
+  lv_obj_t *right = plain(bar);
+  lv_obj_set_size(right, LV_SIZE_CONTENT, 30);
+  flex(right, LV_FLEX_FLOW_ROW, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(right, 14, 0);
+  lv_obj_align(right, LV_ALIGN_RIGHT_MID, -16, 0);
+  s_update = label(right, &lv_font_b600_13, pal::OUT_BG, T_UPDATE_AVAILABLE);
+  show(s_update, false);
+  s_pending = label(right, &lv_font_b600_13, pal::OUT_BG, "");
+  show(s_pending, false);
+  wifiGroup(right);
+  serverGroup(right);
+
+  // Long-press card (hidden until ui_set_hold_progress).
+  s_hold = box(scr, 0, 0, SCREEN_W, SCREEN_H, pal::ON_ACCENT, 0);
+  lv_obj_set_style_bg_opa(s_hold, LV_OPA_60, 0);
+  lv_obj_t *hc = box(s_hold, 0, 0, 230, LV_SIZE_CONTENT, pal::SURFACE, 12);
+  lv_obj_set_height(hc, LV_SIZE_CONTENT);
+  lv_obj_set_style_border_width(hc, 2, 0);
+  lv_obj_set_style_border_color(hc, lv_color_hex(pal::DIVIDER), 0);
+  flex(hc, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_all(hc, 16, 0);
+  lv_obj_set_style_pad_row(hc, 10, 0);
+  lv_obj_center(hc);
+  lv_obj_t *ringBox = plain(hc);
+  lv_obj_set_size(ringBox, 72, 72);
+  s_holdArc = lv_arc_create(ringBox);
+  lv_obj_set_size(s_holdArc, 67, 67);
+  lv_obj_center(s_holdArc);
+  lv_obj_remove_flag(s_holdArc, LV_OBJ_FLAG_CLICKABLE);
+  lv_arc_set_rotation(s_holdArc, 270);
+  lv_arc_set_bg_angles(s_holdArc, 0, 360);
+  lv_arc_set_range(s_holdArc, 0, 100);
+  lv_arc_set_value(s_holdArc, 0);
+  lv_obj_set_style_bg_opa(s_holdArc, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_arc_width(s_holdArc, 7, LV_PART_MAIN);
+  lv_obj_set_style_arc_color(s_holdArc, lv_color_hex(pal::DIVIDER), LV_PART_MAIN);
+  lv_obj_set_style_arc_width(s_holdArc, 7, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(s_holdArc, lv_color_hex(pal::ACCENT), LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(s_holdArc, true, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(s_holdArc, false, LV_PART_MAIN);
+  lv_obj_set_style_opa(s_holdArc, LV_OPA_TRANSP, LV_PART_KNOB);
+  lv_obj_set_style_pad_all(s_holdArc, 0, LV_PART_KNOB);
+  label(hc, &lv_font_b600_17, pal::TEXT, T_HOLD_TITLE);
+  label(hc, &lv_font_b400_14, pal::TEXT_MUTED, T_HOLD_SUB);
+  show(s_hold, false);
+
+  screens_register(SCR_INFO, {build_info, destroyed_info});
+  screens_register(SCR_ENROLL, {build_enroll, destroyed_enroll});
+  screens_register(SCR_RESULT, {build_result, destroyed_result});
+  screens_register(SCR_IDENTIFY, {build_identify, destroyed_identify});
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+  ui_text_check();
+#endif
+}
+
+lv_obj_t *ui_qr_area() { return s_qrArea; }
+
+// ---- idle screen updates -------------------------------------------------------------------
+
+static void applyWifi(int level)
+{
+  static const char *names[] = {T_WIFI_NONE, T_WIFI_WEAK, T_WIFI_MEDIUM, T_WIFI_STRONG};
+  bool down = level == 0;
+  uint32_t lit = level == 1 ? pal::OUT_BG : pal::ICON_LIGHT;
+  for (int i = 0; i < 3; i++)
+    lv_obj_set_style_image_recolor(s_wifiArc[i], lv_color_hex(level > i ? lit : pal::OUTLINE), 0);
+  lv_obj_set_style_image_recolor(s_wifiDot, lv_color_hex(down ? pal::OUTLINE : lit), 0);
+  show(s_wifiX, down);
+  setText(s_wifiText, c_wifi, sizeof(c_wifi), names[level]);
+  lv_obj_set_style_text_color(s_wifiText, lv_color_hex(down ? pal::ERROR_TEXT : (level == 1 ? pal::OUT_BG : pal::TEXT_MUTED)), 0);
+}
+
+static void applyQrState(bool wifiDown)
+{
+  // Unpaired / switched off win over "offline": there is nothing to wait for. Clock waiting only counts while online.
+  const char *title = nullptr;
+  if (s_qrState == QR_UNPAIRED) title = T_QR_OVERLAY_UNPAIRED;
+  else if (s_qrState == QR_DISABLED) title = T_QR_OVERLAY_DISABLED;
+  else if (!s_online) title = wifiDown ? T_QR_OVERLAY_NO_WIFI : T_QR_OVERLAY_NO_SERVER;
+  else if (s_qrState == QR_NO_TIME) title = T_QR_OVERLAY_NO_TIME;
+  bool covered = title != nullptr;
+  show(s_qrOverlay, covered);
+  setText(s_qrCaption, c_qrCaption, sizeof(c_qrCaption), covered ? T_QR_CAPTION_OFF : T_QR_CAPTION_ON);
+  if (title) setText(s_qrOverlayTitle, c_qrTitle, sizeof(c_qrTitle), title);
+  show(s_qrOverlayIcon, !s_online || s_qrState == QR_OFFLINE); // the wifi-off glyph only fits network problems
+}
+
+void ui_set_qr_state(QrState s)
+{
+  if (s == s_qrState) return;
+  s_qrState = s;
+  applyQrState(s_lastLevel <= 0);
+}
+
+void ui_set_status(int level, bool serverUp, uint32_t pending)
+{
+  if (level < 0) level = 0;
+  if (level > 3) level = 3;
+  bool changed = false;
+  if (level != s_lastLevel || (int)serverUp != s_lastServer)
+  {
+    if (level != s_lastLevel)
+    {
+      s_lastLevel = level;
+      applyWifi(level);
+    }
+    if ((int)serverUp != s_lastServer)
+    {
+      s_lastServer = serverUp;
+      setColor(s_srvDot, serverUp ? pal::PRIMARY_BUTTON_BG : pal::ERROR_ICON_BG);
+      setText(s_srvText, c_server, sizeof(c_server), serverUp ? T_SERVER_UP : T_SERVER_DOWN);
+      lv_obj_set_style_text_color(s_srvText, lv_color_hex(serverUp ? pal::TEXT_MUTED : pal::ERROR_TEXT), 0);
+    }
+    changed = s_online != serverUp;
+    s_online = serverUp;
+    applyQrState(level == 0);
+    if (changed) layoutIdle();
+  }
+  char b[32] = "";
+  if (pending) snprintf(b, sizeof(b), T_PENDING_FMT, (unsigned)pending);
+  if (strcmp(b, c_pending) != 0)
+  {
+    snprintf(c_pending, sizeof(c_pending), "%s", b);
+    lv_label_set_text(s_pending, b);
+    show(s_pending, pending != 0);
+  }
+}
+
+void ui_set_clock(bool known, const struct tm &t)
+{
+  static const char *days[] = {T_DAY_SUN, T_DAY_MON, T_DAY_TUE, T_DAY_WED, T_DAY_THU, T_DAY_FRI, T_DAY_SAT};
+  static const char *months[] = {T_MONTH_JAN, T_MONTH_FEB, T_MONTH_MAR, T_MONTH_APR, T_MONTH_MAY, T_MONTH_JUN,
+                                 T_MONTH_JUL, T_MONTH_AUG, T_MONTH_SEP, T_MONTH_OCT, T_MONTH_NOV, T_MONTH_DEC};
+  char hm[8], dl[40];
+  if (known)
+  {
+    snprintf(hm, sizeof(hm), "%02d:%02d", t.tm_hour, t.tm_min);
+    snprintf(dl, sizeof(dl), T_DATE_FMT, t.tm_mday, months[t.tm_mon % 12], days[t.tm_wday % 7]);
+  }
+  else
+  {
+    snprintf(hm, sizeof(hm), "%s", T_CLOCK_UNSET);
+    snprintf(dl, sizeof(dl), "%s", T_DATE_UNSET);
+  }
+  setText(s_clock, c_clock, sizeof(c_clock), hm);
+  setText(s_date, c_date, sizeof(c_date), dl);
+}
+
+void ui_set_device_name(const char *name)
+{
+  const char *n = name ? name : "";
+  setText(s_name, c_name, sizeof(c_name), n);
+  snprintf(s_devName, sizeof(s_devName), "%s", n);
+  if (s_idName) lv_label_set_text(s_idName, s_devName);
+}
+
+void ui_set_notice(NoticeLevel level, const char *text)
+{
+  uint32_t fg = pal::TEXT, ic = pal::ACCENT;
+  switch (level)
+  {
+  case NOTICE_WARN: fg = ic = pal::OUT_BG; break;
+  case NOTICE_ERROR: fg = ic = pal::ERROR_TEXT; break;
+  default: break;
+  }
+  bool levelChanged = level != s_noticeLevel;
+  s_noticeLevel = level;
+  lv_obj_set_style_text_color(s_notice, lv_color_hex(fg), 0);
+  lv_obj_set_style_image_recolor(s_noticeIcon, lv_color_hex(ic), 0);
+  bool textChanged = strncmp(c_notice, text, sizeof(c_notice)) != 0;
+  setText(s_notice, c_notice, sizeof(c_notice), text);
+  if (levelChanged || textChanged) layoutIdle();
+}
+
+void ui_set_update_available(bool on) { show(s_update, on); }
+
+void ui_set_hold_progress(int pct) { applyHoldProgress(pct); }
+
+// ---- result overlay --------------------------------------------------------------------------
+
+static void armResultTimer(uint32_t ms)
+{
+  s_resStart = millis();
+  s_resDur = ms ? ms : 1;
+  s_resUntil = s_resStart + ms;
+  if (!s_resUntil) s_resUntil = 1;
+  s_resFillPct = -1;
 }
 
 void ui_show_result(const ResultView &v, uint32_t ms)
 {
   s_resView = v;
-  if (screens_is_open(SCR_RESULT)) result_apply(s_resPanel, s_resView);
+  armResultTimer(ms);
+  if (v.kind == RES_ENROLLED || v.kind == RES_CONFLICT)
+  {
+    // Shown on the enrolment screen (own design), not on the generic result screen.
+    s_enrMode = v.kind == RES_ENROLLED ? ENR_DONE : ENR_CONFLICT;
+    s_enrHidePending = false;
+    if (screens_is_open(SCR_ENROLL)) enroll_fill(screens_root(SCR_ENROLL));
+    else
+    {
+      s_enrByResult = true;
+      screens_open(SCR_ENROLL); // build reads the mode and the stored view
+    }
+    return;
+  }
+  if (screens_is_open(SCR_RESULT)) result_build(screens_root(SCR_RESULT), s_resView);
   else screens_open(SCR_RESULT); // build applies the stored view
-  s_resUntil = millis() + ms;
-  if (!s_resUntil) s_resUntil = 1;
 }
 
-bool ui_result_active() { return s_resUntil != 0 && screens_is_open(SCR_RESULT); }
+bool ui_result_active() { return s_resUntil != 0 && (screens_is_open(SCR_RESULT) || s_enrMode != ENR_WAIT); }
 
 // ---- enrolment ---------------------------------------------------------------------------
 
@@ -410,19 +1123,46 @@ void ui_enroll_show(const char *staffName, int secsLeft)
   if (nameChanged) snprintf(s_enrNameStr, sizeof(s_enrNameStr), "%s", staffName);
   bool secsChanged = secsLeft != s_enrSecsVal;
   s_enrSecsVal = secsLeft;
+  s_enrByResult = false; // the session owns the panel now
   if (!screens_is_open(SCR_ENROLL))
   {
+    s_enrMode = ENR_WAIT;
     screens_open(SCR_ENROLL); // build reads the stored name and seconds
     return;
   }
-  if (nameChanged) lv_label_set_text(s_enrName, s_enrNameStr);
-  if (secsChanged) lv_label_set_text_fmt(s_enrSecs, "%d", s_enrSecsVal);
+  if (s_enrMode == ENR_DONE) return;
+  if (nameChanged && s_enrName) lv_label_set_text(s_enrName, s_enrNameStr);
+  if (secsChanged)
+  {
+    if (s_enrSecs)
+    {
+      char b[24];
+      snprintf(b, sizeof(b), T_ENROLL_SECS_FMT, s_enrSecsVal);
+      lv_label_set_text(s_enrSecs, b);
+    }
+    setBarFill(s_enrFill, SCREEN_W, s_enrSecsVal * 100 / ENROLL_WINDOW_S);
+  }
+}
+
+static void enroll_close()
+{
+  screens_close(SCR_ENROLL);
+  s_enrSecsVal = ENROLL_WINDOW_S;
+  s_enrMode = ENR_WAIT;
+  s_enrByResult = false;
+  s_enrHidePending = false;
 }
 
 void ui_enroll_hide()
 {
-  screens_close(SCR_ENROLL);
-  s_enrSecsVal = 60;
+  if (s_enrMode == ENR_DONE && screens_is_open(SCR_ENROLL) && s_resUntil)
+  {
+    // The server ends the session right after "enrolled"; keep "Kart atandı" up for its full time.
+    s_enrHidePending = true;
+    return;
+  }
+  if (s_enrMode == ENR_CONFLICT) s_resUntil = 0;
+  enroll_close();
 }
 
 bool ui_enroll_active() { return screens_is_open(SCR_ENROLL); }
@@ -432,13 +1172,7 @@ bool ui_enroll_active() { return screens_is_open(SCR_ENROLL); }
 void ui_identify(bool on)
 {
   s_idUntil = on ? millis() + 4000 : 0;
-  if (on)
-  {
-    // Built once; ui_tick blinks it with the HIDDEN flag.
-    bool fresh = !screens_is_open(SCR_IDENTIFY);
-    lv_obj_t *r = screens_open(SCR_IDENTIFY);
-    if (r && fresh) lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
-  }
+  if (on) screens_open(SCR_IDENTIFY);
   else screens_close(SCR_IDENTIFY);
 }
 
@@ -448,24 +1182,69 @@ void ui_tick()
   showcase_tick();
 #endif
   uint32_t now = millis();
-  if (s_resUntil && !screens_is_open(SCR_RESULT)) s_resUntil = 0; // closed from outside (dev command)
-  if (s_resUntil && (int32_t)(now - s_resUntil) >= 0)
+
+  if (s_enrMode != ENR_WAIT && !screens_is_open(SCR_ENROLL)) // closed from outside
   {
+    s_enrMode = ENR_WAIT;
+    s_enrByResult = false;
+    s_enrHidePending = false;
     s_resUntil = 0;
-    screens_close(SCR_RESULT);
   }
-  if (s_idUntil)
+  if (s_resUntil && s_enrMode == ENR_WAIT && !screens_is_open(SCR_RESULT)) s_resUntil = 0; // closed from outside (dev command)
+
+  if (s_resUntil)
   {
-    if ((int32_t)(now - s_idUntil) >= 0) ui_identify(false);
-    else
+    if ((int32_t)(now - s_resUntil) >= 0)
     {
-      bool show = (now / 350) % 2 == 0;
-      lv_obj_t *r = screens_root(SCR_IDENTIFY);
-      if (r && show == lv_obj_has_flag(r, LV_OBJ_FLAG_HIDDEN))
+      s_resUntil = 0;
+      if (s_enrMode != ENR_WAIT)
       {
-        if (show) lv_obj_remove_flag(r, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+        if (s_enrHidePending || s_enrByResult) enroll_close();
+        else
+        {
+          s_enrMode = ENR_WAIT; // the session is still enrolling: back to the waiting screen
+          enroll_fill(screens_root(SCR_ENROLL));
+        }
+      }
+      else screens_close(SCR_RESULT);
+    }
+    else if (s_enrMode == ENR_WAIT && s_resFill)
+    {
+      // Bottom bar shrinks over the result time.
+      int pct = (int)(100u * (uint32_t)(s_resUntil - now) / s_resDur);
+      if (pct != s_resFillPct)
+      {
+        s_resFillPct = pct;
+        setBarFill(s_resFill, SCREEN_W, pct);
       }
     }
+  }
+
+  if (s_idUntil && (int32_t)(now - s_idUntil) >= 0) ui_identify(false);
+}
+
+// ---- dev demo ---------------------------------------------------------------------------------
+
+void ui_demo(const char *what)
+{
+  if (!what) return;
+  ui_hide_maintenance();
+  ui_hide_update_required();
+  ui_set_hold_progress(0);
+  if (strcmp(what, "wifiyok") == 0) ui_set_status(0, false, 3);
+  else if (strcmp(what, "zayif") == 0) ui_set_status(1, true, 0);
+  else if (strcmp(what, "sunucuyok") == 0) ui_set_status(2, false, 3);
+  else if (strcmp(what, "guncellemevar") == 0)
+  {
+    ui_set_status(3, true, 0);
+    ui_set_update_available(true);
+  }
+  else if (strcmp(what, "uzunbas") == 0) ui_set_hold_progress(60);
+  else if (strcmp(what, "bakim") == 0) ui_show_maintenance(70, 3);
+  else if (strcmp(what, "guncellemegerekli") == 0) ui_show_update_required("0.2.0");
+  else if (strcmp(what, "normal") == 0)
+  {
+    ui_set_status(3, true, 0);
+    ui_set_update_available(false);
   }
 }

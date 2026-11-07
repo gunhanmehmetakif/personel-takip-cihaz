@@ -47,7 +47,7 @@ $fonts = @(
 $names = $fonts | ForEach-Object { $_[0] }
 
 # Read ui_text.h as UTF-8 (Windows PowerShell 5.1 would assume ANSI).
-$header = Get-Content -Raw -Encoding UTF8 (Join-Path $srcDir 'ui_text.h')
+$header = (Get-ChildItem (Join-Path $srcDir 'ui_text*.h') | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_.FullName }) -join "`n"
 $rx = 'X\(\s*(\w+)\s*,\s*(\w+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)'
 $byFont = @{}
 foreach ($m in [regex]::Matches($header, $rx)) {

@@ -13,8 +13,9 @@
 
 static Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     45 /* cs */, 47 /* sck */, 21 /* d0 */, 48 /* d1 */, 40 /* d2 */, 39 /* d3 */);
-static Arduino_GFX *panel = new Arduino_NV3041A(bus, GFX_NOT_DEFINED /* RST */, 0 /* rotation */, true /* IPS */);
-static Arduino_Canvas *gfx = new Arduino_Canvas(SCREEN_W, SCREEN_H, panel);
+static Arduino_NV3041A *panel = new Arduino_NV3041A(bus, GFX_NOT_DEFINED /* RST */, 0 /* rotation */, true /* IPS */);
+// Legacy path only: PSRAM framebuffer, pushed whole by board_poll. nullptr while the direct path is active.
+static Arduino_Canvas *gfx = nullptr;
 
 static lv_display_t *s_disp;
 static uint8_t *s_drawBuf;
@@ -34,8 +35,23 @@ static void on_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
   int64_t t0 = esp_timer_get_time();
   uint32_t w = area->x2 - area->x1 + 1;
   uint32_t h = area->y2 - area->y1 + 1;
-  gfx->draw16bitRGBBitmap(area->x1, area->y1, (uint16_t *)px, w, h);
-  s_dirty = true;
+  if (gfx)
+  {
+    gfx->draw16bitRGBBitmap(area->x1, area->y1, (uint16_t *)px, w, h);
+    s_dirty = true;
+  }
+  else
+  {
+    // Direct path: LVGL's RGB565 is little-endian in memory, the panel wants the high byte first.
+    // writeBytes() sends the buffer as is (no swap, unlike writePixels), so swap in place first.
+    lv_draw_sw_rgb565_swap(px, w * h);
+    int64_t p0 = esp_timer_get_time();
+    panel->startWrite();
+    panel->writeAddrWindow(area->x1, area->y1, w, h);
+    bus->writeBytes(px, w * h * 2);
+    panel->endWrite();
+    s_draw.pushUs += (uint32_t)(esp_timer_get_time() - p0);
+  }
   lv_display_flush_ready(disp);
   s_draw.flushCbUs += (uint32_t)(esp_timer_get_time() - t0);
 }
@@ -67,6 +83,7 @@ static uint8_t *alloc_draw_buf(size_t size, bool &psram)
 static void on_refr_ready(lv_event_t *)
 {
   s_stats.refreshes++;
+  if (!gfx) s_draw.frames++;
   s_stats.renderMs += millis() - s_renderStart;
 }
 
@@ -134,14 +151,13 @@ static void apply_panel_fixes()
 
 bool board_begin()
 {
-  if (!gfx->begin())
+  if (!panel->begin())
   {
-    Serial.println("board: gfx->begin() failed");
+    Serial.println("board: panel->begin() failed");
     return false;
   }
   apply_panel_fixes();
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->flush();
+  panel->fillScreen(RGB565_BLACK);
 
   pinMode(GFX_BL, OUTPUT);
   digitalWrite(GFX_BL, HIGH);
@@ -151,10 +167,9 @@ bool board_begin()
   lv_init();
   lv_tick_set_cb(tick_ms);
 
-  // Internal RAM is faster for the render target; fall back to anything.
+  // Internal DMA-capable RAM: it is both the render target and the SPI source of the direct path.
   size_t bufSize = SCREEN_W * DRAW_LINES * 2;
-  s_drawBuf = (uint8_t *)heap_caps_malloc(bufSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!s_drawBuf) s_drawBuf = (uint8_t *)heap_caps_malloc(bufSize, MALLOC_CAP_8BIT);
+  s_drawBuf = alloc_draw_buf(bufSize, s_bufPsram);
   if (!s_drawBuf)
   {
     Serial.println("board: draw buffer allocation failed");
@@ -178,7 +193,7 @@ bool board_begin()
 uint32_t board_poll()
 {
   uint32_t wait = lv_timer_handler();
-  if (s_dirty)
+  if (gfx && s_dirty)
   {
     uint32_t t0 = millis();
     int64_t u0 = esp_timer_get_time();
@@ -237,6 +252,36 @@ void board_draw_stats(BoardDrawStats &out, bool reset)
     s_draw.flushCbUs = 0;
     s_draw.pushUs = 0;
   }
+}
+
+void board_set_canvas(bool on)
+{
+  if (on == (gfx != nullptr)) return;
+  if (on)
+  {
+    Arduino_Canvas *c = new Arduino_Canvas(SCREEN_W, SCREEN_H, panel);
+    // The panel is already initialised; only allocate the framebuffer.
+    if (!c->begin(GFX_SKIP_OUTPUT_BEGIN))
+    {
+      delete c;
+      Serial.println("board: canvas allocation failed");
+      return;
+    }
+    gfx = c;
+  }
+  else
+  {
+    Arduino_Canvas *c = gfx;
+    gfx = nullptr;
+    delete c; // frees the framebuffer
+  }
+  s_dirty = false;
+  if (s_disp) lv_obj_invalidate(lv_screen_active());
+}
+
+bool board_canvas()
+{
+  return gfx != nullptr;
 }
 
 BoardStats board_take_stats()

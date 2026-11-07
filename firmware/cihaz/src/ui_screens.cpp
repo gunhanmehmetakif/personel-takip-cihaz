@@ -8,7 +8,7 @@ static ScreenDef s_defs[SCR_COUNT];
 static lv_obj_t *s_roots[SCR_COUNT];
 
 #ifdef DEV_ALLOW_PLAINTEXT_LAN
-static const char *const s_names[] = {"ENROLL", "RESULT", "SHOWCASE", "IDENTIFY"};
+static const char *const s_names[] = {"SETUP", "INFO", "ENROLL", "RESULT", "ADMIN", "CONFIRM", "SHOWCASE", "IDENTIFY"};
 static_assert(sizeof(s_names) / sizeof(s_names[0]) == SCR_COUNT, "screen names out of sync with ScreenId");
 #endif
 

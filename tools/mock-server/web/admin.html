@@ -63,10 +63,16 @@
       <label>Ses (0-100)<input name="volume" type="number" min="0" max="100"></label>
       <label>Sonuç ekranı (sn)<input name="resultScreenSec" type="number" min="1" max="10"></label>
       <label>QR yenileme (sn)<input name="periodSec" type="number" min="5" max="120"></label>
-      <label>Yönetici PIN (4-8 rakam)<input name="adminPin" inputmode="numeric" placeholder="değiştirmek için yazın" autocomplete="off"></label>
+      <label>Yönetici PIN (4-6 rakam)<input name="adminPin" inputmode="numeric" placeholder="değiştirmek için yazın" autocomplete="off"></label>
       <label class="check"><input name="qrEnabled" type="checkbox"> QR ile giriş açık</label>
       <div class="row" style="align-self:end"><button class="primary" type="submit">Kaydet</button></div>
     </form>
+    <h2>Yazılım sürümü (cihaza bildirilir)</h2>
+    <div class="row">
+      <label>En son <input id="fwLatest" placeholder="0.1.0" size="8"></label>
+      <label>En düşük <input id="fwMin" placeholder="0.1.0" size="8"></label>
+      <button id="btnFw">Sürümleri gönder</button>
+    </div>
   </section>
 
   <section class="card">
@@ -111,6 +117,7 @@
     </div>
     <label class="check"><input type="checkbox" id="f401"> Sonraki bağlantıları 401 ile reddet</label>
     <label class="check"><input type="checkbox" id="f4426"> Bağlanınca 4426 ile kapat</label>
+    <label class="check"><input type="checkbox" id="f4409"> Bağlanınca 4409 ile kapat</label>
     <label class="check"><input type="checkbox" id="fDown"> Sunucu kapalı (WS ve eşleştirme 503)</label>
     <div class="row" style="margin-top:8px"><button id="btnDrop" class="danger">Bağlantıyı kopar</button></div>
   </section>
@@ -205,6 +212,8 @@
       f.qrEnabled.checked = st.config.qr.enabled;
       f.adminPin.value = '';
     }
+    var fw = st.firmware || {};
+    if (document.activeElement !== $('fwLatest') && document.activeElement !== $('fwMin')) { $('fwLatest').value = fw.latest || ''; $('fwMin').value = fw.min || ''; }
   }
 
   function renderCodes() {
@@ -275,7 +284,7 @@
     var f = snap.faults;
     if (document.activeElement !== $('fDelaySec')) $('fDelaySec').value = f.delaySec;
     $('fDelay').checked = f.delayScanResult; $('f401').checked = f.reject401;
-    $('f4426').checked = f.close4426; $('fDown').checked = f.serverDown;
+    $('f4426').checked = f.close4426; $('f4409').checked = f.close4409; $('fDown').checked = f.serverDown;
     $('btnDrop').disabled = !(snap.device && snap.device.online);
   }
 
@@ -339,13 +348,16 @@
     if (f.adminPin.value) patch.adminPin = f.adminPin.value;
     api('/config', 'POST', patch).then(function (r) { if (r.ok) { shownVersion = null; toast('Ayarlar kaydedildi (v' + r.version + ')'); } });
   });
+  $('btnFw').addEventListener('click', function () {
+    api('/firmware', 'POST', { latest: $('fwLatest').value.trim(), min: $('fwMin').value.trim() }).then(function (r) { if (r.ok) toast('Sürümler gönderildi (v' + r.version + ')'); });
+  });
   function faultSend() {
     api('/faults', 'POST', {
       delayScanResult: $('fDelay').checked, delaySec: Number($('fDelaySec').value) || 0,
-      reject401: $('f401').checked, close4426: $('f4426').checked, serverDown: $('fDown').checked
+      reject401: $('f401').checked, close4426: $('f4426').checked, close4409: $('f4409').checked, serverDown: $('fDown').checked
     });
   }
-  ['fDelay', 'fDelaySec', 'f401', 'f4426', 'fDown'].forEach(function (id) { $(id).addEventListener('change', faultSend); });
+  ['fDelay', 'fDelaySec', 'f401', 'f4426', 'f4409', 'fDown'].forEach(function (id) { $(id).addEventListener('change', faultSend); });
 
   // ---- live channel ----
   function connect() {

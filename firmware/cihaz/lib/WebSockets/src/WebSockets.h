@@ -387,6 +387,7 @@ typedef struct {
 
     String cUrl;           ///< http url
     uint16_t cCode = 0;    ///< http code
+    uint16_t closeCode = 0;    ///< code of the last close frame received (0 = none), local patch
 
     bool cIsClient    = false;    ///< will be used for masking
     bool cIsUpgrade   = false;    ///< Connection == Upgrade

@@ -8,6 +8,7 @@
 #include "timekeeper.h"
 #include "tone.h"
 #include "ui.h"
+#include "ui_setup.h"
 #include "ui_text.h"
 #include "url.h"
 #include "version.h"
@@ -29,6 +30,9 @@ static bool s_cardPresent;
 static uint32_t s_nextReport;
 static uint32_t s_rebootAt, s_unpairAt;
 static uint32_t s_identUntil, s_nextBeep;
+static bool s_protoBlocked;  // server closed with 4426 and no welcome since
+static bool s_maintenance;   // queue maintenance screen is up (it owns SCR_INFO)
+static int s_lastBelowMin = -1;
 
 struct Inflight
 {
@@ -122,6 +126,65 @@ static void device_mac(char *out, size_t cap)
   snprintf(out, cap, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
 }
 
+// ---- firmware version flags (contract 2.5) ------------------------------------------------
+
+// "x.y.z" (three numeric parts, nothing else) -> out[3]; false on anything else.
+static bool semver_parse(const char *s, uint32_t out[3])
+{
+  if (!s) return false;
+  for (int i = 0; i < 3; i++)
+  {
+    if (*s < '0' || *s > '9') return false;
+    uint32_t v = 0;
+    for (; *s >= '0' && *s <= '9'; s++)
+    {
+      v = v * 10 + (uint32_t)(*s - '0');
+      if (v > 99999) return false;
+    }
+    out[i] = v;
+    if (i < 2)
+    {
+      if (*s != '.') return false;
+      s++;
+    }
+  }
+  return *s == 0;
+}
+
+// <0, 0, >0 like strcmp; false when either side is not a version.
+static bool semver_cmp(const char *a, const char *b, int &out)
+{
+  uint32_t x[3], y[3];
+  if (!semver_parse(a, x) || !semver_parse(b, y)) return false;
+  out = 0;
+  for (int i = 0; i < 3 && out == 0; i++) out = x[i] < y[i] ? -1 : (x[i] > y[i] ? 1 : 0);
+  return true;
+}
+
+// Applies "update required" / "update available" from the stored min / latest and the 4426 close.
+// The required screen is re-asserted while it applies: the maintenance screen shares SCR_INFO and may have closed it.
+static void refresh_fw_flags()
+{
+  static int lastAvail = -1;
+  int c = 0;
+  bool belowMin = s_protoBlocked || (g_set.fwMin[0] && semver_cmp(FW_VERSION, g_set.fwMin, c) && c < 0);
+  bool avail = !belowMin && g_set.fwLatest[0] && semver_cmp(FW_VERSION, g_set.fwLatest, c) && c < 0;
+  if (belowMin)
+  {
+    if (!s_maintenance) ui_show_update_required(FW_VERSION);
+  }
+  else if (s_lastBelowMin != 0) ui_hide_update_required();
+  if (s_lastBelowMin != (int)belowMin) Serial.printf("surum: guncelleme gerekli=%s\n", belowMin ? "evet" : "hayir");
+  s_lastBelowMin = belowMin;
+  if (lastAvail != (int)avail)
+  {
+    lastAvail = avail;
+    ui_set_update_available(avail);
+    Serial.printf("surum: guncelleme var=%s (en yeni=%s en az=%s)\n", avail ? "evet" : "hayir",
+                  g_set.fwLatest[0] ? g_set.fwLatest : "?", g_set.fwMin[0] ? g_set.fwMin : "?");
+  }
+}
+
 // ---- state (contract 2.5) --------------------------------------------------------------
 
 static void enroll_cancel_pressed()
@@ -181,12 +244,25 @@ static void apply_state(const cJSON *st)
         {
           snprintf(g_set.pinSalt, sizeof(g_set.pinSalt), "%s", salt);
           snprintf(g_set.pinHash, sizeof(g_set.pinHash), "%s", hash);
+          g_set.pinLen = jint(pin, "length", v) && v >= 4 && v <= 6 ? (uint8_t)v : 4;
         }
       }
+    }
+    const cJSON *fw = cJSON_GetObjectItemCaseSensitive(st, "firmware");
+    if (cJSON_IsObject(fw))
+    {
+      uint32_t tmp[3];
+      const char *latest = jstr(fw, "latest");
+      const char *min = jstr(fw, "min");
+      if (latest && semver_parse(latest, tmp) && strlen(latest) < sizeof(g_set.fwLatest))
+        snprintf(g_set.fwLatest, sizeof(g_set.fwLatest), "%s", latest);
+      if (min && semver_parse(min, tmp) && strlen(min) < sizeof(g_set.fwMin))
+        snprintf(g_set.fwMin, sizeof(g_set.fwMin), "%s", min);
     }
     g_set.stateVersion = ver;
     settings_save_state();
     apply_settings();
+    refresh_fw_flags();
   }
 
   // mode / enroll are transient: never stored, applied for the current or a newer version.
@@ -244,7 +320,7 @@ static void send_hello()
   else snprintf(devTime, sizeof(devTime), "null");
   char text[512];
   snprintf(text, sizeof(text),
-           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"audio\"],"
+           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\"],"
            "\"deviceTime\":%s,\"timeSynced\":%s,\"bootId\":%u,\"queueLength\":%u,\"stateVersion\":%u,"
            "\"rssi\":%d,\"localIp\":\"%s\"}}",
            HW_MODEL, FW_VERSION, devTime, time_synced() ? "true" : "false", (unsigned)s_bootId,
@@ -320,10 +396,13 @@ static bool build_scan(const QueueRecord &r, bool queued, char *text, size_t cap
 
 static bool link_ready() { return s_wsUp && s_welcomed; }
 
+bool session_link_ready() { return link_ready(); }
+
 void session_on_card(const NfcCard &card)
 {
   s_lastCardMs = millis();
   s_cardPresent = true;
+  if (setup_active()) return; // setup screen open: no scan, no result
   if (card.randomUid)
   {
     Serial.printf("kart: uid=%s rastgele UID, kuyruga yazilmadi\n", card.uidHex);
@@ -532,6 +611,8 @@ static void on_text(const char *text)
     const cJSON *state = cJSON_GetObjectItemCaseSensitive(d, "state");
     if (cJSON_IsObject(state)) apply_state(state);
     s_welcomed = true;
+    s_protoBlocked = false; // a welcome proves the protocol is accepted
+    refresh_fw_flags();
     s_nextReport = millis() + REPORT_MS;
     ui_set_device_name(g_set.displayName[0] ? g_set.displayName : g_set.deviceName);
   }
@@ -568,7 +649,7 @@ static bool valid_id(const char *s, size_t minLen, size_t maxLen, bool upperOnly
   return true;
 }
 
-static void on_pair_result(NetEvent &ev)
+static PairOutcome pair_outcome(NetEvent &ev)
 {
   s_pairing = false;
   if (ev.v != 200)
@@ -580,7 +661,8 @@ static void on_pair_result(NetEvent &ev)
                                     : "baglanti hatasi";
     Serial.printf("pair: BASARISIZ (%d) %s%s%s\n", ev.v, why, ev.v <= 0 && ev.text ? ": " : "",
                   ev.v <= 0 && ev.text ? ev.text : "");
-    return;
+    // A 4xx is the server rejecting the code; everything else (transport, TLS, timeout, 5xx) is "unreachable".
+    return (ev.v >= 400 && ev.v < 500) ? PAIR_CODE_INVALID : PAIR_UNREACHABLE;
   }
   cJSON *root = cJSON_Parse(ev.text ? ev.text : "");
   const char *devId = root ? jstr(root, "deviceId") : nullptr;
@@ -600,7 +682,7 @@ static void on_pair_result(NetEvent &ev)
   {
     Serial.println("pair: BASARISIZ, sunucu yaniti gecersiz ya da adresler ilkeye uymuyor");
     cJSON_Delete(root);
-    return;
+    return PAIR_UNREACHABLE;
   }
 
   settings_clear_pairing();
@@ -618,23 +700,37 @@ static void on_pair_result(NetEvent &ev)
   Serial.printf("pair: TAMAM deviceId=%s ad=\"%s\" ws=%s\n", g_set.deviceId, g_set.deviceName, g_set.wsUrl);
   apply_settings();
   net_ws_start(g_set.wsUrl, g_set.token);
+  return PAIR_OK;
 }
 
-void session_pair(const char *code)
+static void on_pair_result(NetEvent &ev) { setup_on_pair_result(pair_outcome(ev)); }
+
+PairStart session_pair_begin(const char *code)
 {
   NetStatus ns = net_status();
-  if (!g_set.server[0]) { Serial.println("pair: once 'server <url>' ayarlayin"); return; }
-  if (!ns.wifiUp) { Serial.println("pair: WiFi bagli degil"); return; }
-  if (s_pairing) { Serial.println("pair: onceki istek suruyor"); return; }
+  if (!g_set.server[0]) return PS_NO_SERVER;
+  if (!ns.wifiUp) return PS_NO_WIFI;
+  if (s_pairing) return PS_BUSY;
   char mac[20];
   device_mac(mac, sizeof(mac));
-  if (net_pair(g_set.server, code, mac, FW_VERSION))
-  {
-    s_pairing = true;
-    Serial.println("pair: istek gonderildi");
-  }
-  else Serial.println("pair: istek kuyrugu dolu");
+  if (!net_pair(g_set.server, code, mac, FW_VERSION)) return PS_QUEUE_FULL;
+  s_pairing = true;
+  return PS_STARTED;
 }
+
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+void session_pair(const char *code)
+{
+  switch (session_pair_begin(code))
+  {
+  case PS_STARTED: Serial.println("pair: istek gonderildi"); break;
+  case PS_NO_SERVER: Serial.println("pair: once 'server <url>' ayarlayin"); break;
+  case PS_NO_WIFI: Serial.println("pair: WiFi bagli degil"); break;
+  case PS_BUSY: Serial.println("pair: onceki istek suruyor"); break;
+  case PS_QUEUE_FULL: Serial.println("pair: istek kuyrugu dolu"); break;
+  }
+}
+#endif
 
 static void unpair_local(const char *why)
 {
@@ -647,12 +743,21 @@ static void unpair_local(const char *why)
   ui_identify(false);
 }
 
+void session_unpair_user()
+{
+  if (!g_set.paired) return;
+  unpair_local("yonetim menusu");
+  s_revoked = false;
+}
+
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
 void session_unpair()
 {
   if (!g_set.paired) { Serial.println("unpair: zaten eslesmemis"); return; }
   unpair_local("seri komut");
   s_revoked = false;
 }
+#endif
 
 // ---- events from the net task -----------------------------------------------------------
 
@@ -679,6 +784,13 @@ void session_on_net(NetEvent &ev)
       s_revoked = true;
       unpair_local("token gecersiz (HTTP 401)");
     }
+    else if (ev.v == WD_PROTOCOL)
+    {
+      Serial.println("ws: 4426 protokol surumu desteklenmiyor, 10 dk'da bir denenecek");
+      s_protoBlocked = true;
+      refresh_fw_flags();
+    }
+    else if (ev.v == WD_REPLACED) Serial.println("ws: 4409 baska baglanti acildi, 30 sn beklenecek");
     break;
   }
   case NE_WS_TEXT:
@@ -686,6 +798,12 @@ void session_on_net(NetEvent &ev)
     break;
   case NE_PAIR:
     on_pair_result(ev);
+    break;
+  case NE_SCAN:
+    setup_on_scan(ev.v);
+    break;
+  case NE_WIFI_TRY:
+    setup_on_wifi_try(ev.v == 1);
     break;
   }
   free(ev.text);
@@ -702,12 +820,13 @@ static void update_screen()
   last = now;
 
   NetStatus ns = net_status();
-  int level = !ns.wifiUp ? 0 : (ns.rssi >= -60 ? 3 : (ns.rssi >= -70 ? 2 : 1));
+  int level = ns.wifiUp ? (ui_wifi_level(ns.rssi) ? ui_wifi_level(ns.rssi) : 1) : 0;
   ui_set_status(level, s_wsUp && s_welcomed, s_queueOk ? queue_unacked() : 0);
 
   struct tm tm;
   bool known = time_local(time_unix(), tm);
   ui_set_clock(known, tm);
+  refresh_fw_flags();
 
   if (s_revoked) ui_set_notice(NOTICE_ERROR, T_NOTICE_REVOKED);
   else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, T_NOTICE_NO_WIFI);
@@ -774,6 +893,13 @@ void session_begin(uint32_t bootId, bool queueOk)
   s_queueOk = queueOk;
   ui_set_enroll_cancel_cb(enroll_cancel_pressed);
   apply_settings();
+  refresh_fw_flags(); // stored min / latest apply before any server answer
+}
+
+void session_set_maintenance(bool on)
+{
+  s_maintenance = on;
+  if (!on) refresh_fw_flags();
 }
 
 void session_print_status()

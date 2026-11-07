@@ -9,8 +9,12 @@
 
 enum ScreenId : uint8_t
 {
+  SCR_SETUP,    // first-run setup flow (WiFi, password, pairing code, server address)
+  SCR_INFO,     // full-screen notices: maintenance, update required (cards still work above it)
   SCR_ENROLL,
   SCR_RESULT,
+  SCR_ADMIN,    // PIN entry and admin menu pages
+  SCR_CONFIRM,  // confirmation dialog above the admin menu
   SCR_SHOWCASE, // dev only
   SCR_IDENTIFY,
   SCR_COUNT

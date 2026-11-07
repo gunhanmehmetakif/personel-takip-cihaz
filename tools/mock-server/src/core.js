@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { istanbulDay, iso } from './clock.js';
+import { compareSemver, isSemver } from './semver.js';
 
 export const DUPLICATE_WINDOW_MS = 60_000;
 export const ENROLL_MS = 60_000;
@@ -31,7 +32,14 @@ function emptyData() {
 export function hashPin(pin) {
   const salt = crypto.randomBytes(16);
   const hash = crypto.createHash('sha256').update(Buffer.concat([salt, Buffer.from(pin, 'utf8')])).digest();
-  return { salt: b64(salt), hash: b64(hash) };
+  return { salt: b64(salt), hash: b64(hash), length: pin.length };
+}
+
+/** Firmware versions announced to the device (§2.5); defaults come from the environment. */
+export function defaultFirmware() {
+  const latest = isSemver(process.env.FW_LATEST) ? process.env.FW_LATEST : '0.1.0';
+  const min = isSemver(process.env.FW_MIN) ? process.env.FW_MIN : '0.1.0';
+  return { latest, min };
 }
 
 function defaultState() {
@@ -39,6 +47,7 @@ function defaultState() {
     version: 1,
     mode: 'normal',
     enroll: null,
+    firmware: defaultFirmware(),
     config: {
       displayName: 'Dağcı Doğal',
       brightness: 80,
@@ -86,8 +95,8 @@ function applyConfigPatch(cfg, patch) {
   }
   let pinChanged = false;
   if ('adminPin' in patch && patch.adminPin !== '' && patch.adminPin != null) {
-    if (typeof patch.adminPin !== 'string' || !/^\d{4,8}$/.test(patch.adminPin)) {
-      return { error: 'PIN 4-8 haneli rakam olmalı' };
+    if (typeof patch.adminPin !== 'string' || !/^\d{4,6}$/.test(patch.adminPin)) {
+      return { error: 'PIN 4-6 haneli rakam olmalı' };
     }
     next.adminPin = hashPin(patch.adminPin);
     pinChanged = true;
@@ -232,7 +241,7 @@ export class Core extends EventEmitter {
 
   publicState() {
     const s = this.data.device.state;
-    return { version: s.version, mode: s.mode, enroll: s.enroll, config: s.config };
+    return { version: s.version, mode: s.mode, enroll: s.enroll, firmware: s.firmware ?? defaultFirmware(), config: s.config };
   }
 
   bumpState() {
@@ -250,6 +259,24 @@ export class Core extends EventEmitter {
       this.bumpState();
     }
     return { ok: true, version: this.device.state.version };
+  }
+
+  /** Sets announced firmware versions ({ latest?, min? }); min must not exceed latest. */
+  updateFirmware(patch) {
+    if (!this.device) return { error: 'Cihaz eşleşmemiş' };
+    const cur = this.device.state.firmware ?? defaultFirmware();
+    const next = { ...cur };
+    for (const k of ['latest', 'min']) {
+      if (!(patch && k in patch)) continue;
+      if (!isSemver(patch[k])) return { error: 'Sürüm x.y.z biçiminde olmalı' };
+      next[k] = patch[k];
+    }
+    if (compareSemver(next.min, next.latest) > 0) return { error: 'En düşük sürüm en son sürümden büyük olamaz' };
+    if (next.latest !== cur.latest || next.min !== cur.min || !this.device.state.firmware) {
+      this.device.state.firmware = next;
+      this.bumpState();
+    }
+    return { ok: true, version: this.device.state.version, firmware: next };
   }
 
   startEnroll(staffId) {

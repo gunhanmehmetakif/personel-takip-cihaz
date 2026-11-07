@@ -1,7 +1,7 @@
 # Sahte sunucu (C0)
 
-Personel takip cihazı için `docs/cihaz-api-sozlesmesi.md` (v0) sözleşmesini uygulayan geliştirme sunucusu.
-Cihaz yazılımı bu sunucuya karşı geliştirilir; sözleşme v1 olunca panel (`kodbox_entegre`) aynı testlerle doğrulanır.
+Personel takip cihazı için `docs/cihaz-api-sozlesmesi.md` (v1) sözleşmesini uygulayan geliştirme sunucusu.
+Cihaz yazılımı bu sunucuya karşı geliştirilir; panel (`kodbox_entegre`) aynı testlerle doğrulanır.
 
 Node.js 22, tek bağımlılık `ws`. Kalıcılık `data.json` (gitignore'da).
 
@@ -37,7 +37,7 @@ Tek sayfa, canlı güncellenir (`/admin/ws`). Telefonda da kullanılabilir.
 
 - **Cihaz:** çevrimiçi/çevrimdışı, deviceId, ad, uzak IP, son hello/rapor (RSSI, kuyruk, fw, çalışma süresi), durum
   sürümü ve mod. Düğmeler: *Yeniden başlat*, *Cihazı bul*, *Eşleşmeyi kaldır*. Ayarlar formu: görünen ad, parlaklık,
-  ses, sonuç ekranı süresi, QR açık/süre, yönetici PIN (salt + SHA-256 olarak saklanır). Kaydedince durum sürümü artar
+  ses, sonuç ekranı süresi, QR açık/süre, yönetici PIN (4-6 rakam; salt + SHA-256 + `length` olarak gider). *Yazılım sürümü* satırı: en son / en düşük sürüm (`state.firmware`), *Sürümleri gönder* ile cihaza itilir; başlangıç değerleri `FW_LATEST` / `FW_MIN` ortam değişkenleri (varsayılan `0.1.0`). Kaydedince durum sürümü artar
   ve tam durum cihaza itilir.
 - **Eşleştirme:** *Kod üret* → 8 haneli kod + geri sayım.
 - **Personeller:** bugünkü durum (içeride / çıktı / gelmedi), ekle, aktif/pasif, mevcut kart UID, *Kart ekle / Kartı
@@ -46,7 +46,7 @@ Tek sayfa, canlı güncellenir (`/admin/ws`). Telefonda da kullanılabilir.
   (`timeUnknown`) okutmalar ayrı listelenir.
 - **Mesaj günlüğü:** cihazla her mesaj (gelen/giden) ve bağlantı olayları, son 500.
 - **Hata deneme:** scanResult'ı N sn geciktir (varsayılan 5), *Bağlantıyı kopar*, sonraki bağlantıları 401 ile
-  reddet, bağlanınca 4426 ile kapat, *Sunucu kapalı* (WS yükseltmeleri ve eşleştirme 503).
+  reddet, bağlanınca 4426 / 4409 ile kapat, *Sunucu kapalı* (WS yükseltmeleri ve eşleştirme 503).
 
 ## Telefon sayfası (QR)
 
@@ -64,6 +64,8 @@ Doğrulama: HMAC imzası; pencere ∈ {şimdiki−1, şimdiki, şimdiki+1}; ciha
 npm run sim -- --code 48213907 [--url http://localhost:8080] [--mac AA:BB:CC:DD:EE:01]
 npm run sim                       # kayıtlı eşleşmeyle yeniden bağlanır
 ```
+
+Bildirilen sürüm `SIM_FW` ortam değişkeniyle (varsayılan `0.1.0`); sunucudaki `firmware.min` / `latest`'e göre "Güncelleme gerekli / var" yazar (okutma ve kuyruk çalışır). Bilinmeyen komut (ör. `otaUpdate`) `ack ok:false` alır.
 
 Token ve `qrSecret` `sim-device.json` dosyasına yazılır (gitignore'da; `SIM_FILE` ile değişir). Tuşlar (Enter ile):
 
@@ -105,15 +107,16 @@ oluştur, kart ata, eşleştirme kodu üret) isterse `admin()` yardımcısı de�
 |---|---|
 | `GET /state` | Yönetim sayfasının anlık görüntüsü (cihaz, personel, hareketler, hata ayarları...) |
 | `POST /pair-code` `{deviceName?}` | 8 haneli eşleştirme kodu üretir |
-| `PUT\|POST /config` | Kısmi ayar: `displayName, brightness, volume, resultScreenSec, qr:{enabled,periodSec}, adminPin` |
-| `POST /command` `{name}` | `reboot`, `identify`, `unpair` (cihaz çevrimdışıysa 409) |
+| `PUT\|POST /config` | Kısmi ayar: `displayName, brightness, volume, resultScreenSec, qr:{enabled,periodSec}, adminPin` (4-6 rakam) |
+| `POST /firmware` `{latest?, min?}` | `state.firmware` ayarlar (`x.y.z`, `min <= latest`; geçersizse 400); durum sürümü artar |
+| `POST /command` `{name}` | `reboot`, `identify`, `unpair` (cihaz çevrimdışıysa 409; `otaUpdate` v1'de yok, 400) |
 | `POST /unpair` `{force?}` | Komut gönderir; çevrimdışıysa ya da `force` ile token'ı hemen geçersiz kılar |
 | `POST /staff` `{name}` | Personel ekler |
 | `POST /staff/:id/active` `{active}` | Aktif/pasif |
 | `POST /staff/:id/enroll` | 60 sn kart tanımlama modunu açar |
 | `POST /enroll/cancel` | Tanımlamayı iptal eder |
 | `POST /staff/:id/assign-card` `{uid, from?}` | Cihaz olmadan kart atar (test yardımcısı; `from` ISO ile geçmişe yazılabilir). Aktif başka sahip varsa 409 |
-| `POST /faults` | `{delayScanResult, delaySec, reject401, close4426, serverDown}` |
+| `POST /faults` | `{delayScanResult, delaySec, reject401, close4426, close4409, serverDown}` (4426 / 4409 kapatma kancaları) |
 | `POST /faults/drop` | Cihaz soketini koparır |
 | `GET /movements?staffId=&day=YYYY-MM-DD` | Hareketler (zaman sırasıyla) |
 | `GET /cards` | Kart atama geçmişi |
@@ -134,16 +137,9 @@ oluştur, kart ata, eşleştirme kodu üret) isterse `admin()` yardımcısı de�
 
 ## Sözleşmede belirsiz olup seçilen davranışlar
 
-- `timeUnknown: true` okutma `status: "rejected"` (mesajla) döner, hareket yazılmaz, yönetim sayfasında listelenir.
-- 7 gün / 5 dk zaman kuralı yalnız `queued: true` okutmaya uygulanır (`queued:false`'ta zaman sunucu saatidir).
-- 60 sn çift okutma: aynı personelin zamanda **önce ya da sonra** 60 sn'den yakın hareketi varsa (geç gelen kuyruk
-  okutması mevcut hareketin hemen öncesine düşebilir) `duplicate` döner ve o hareketin yönü verilir. QR için de geçerli.
-- Geç gelen `queued` okutma araya girince o günün yönleri zaman sırasına göre baştan hesaplanır (tek/çift sırası).
-  Daha önce cihaza verilmiş `scanResult`'lar değişmez (ilk sonuç kuralı); yönetim listesi düzeltilmiş yönü gösterir.
-- `enrollConflict` sonrası tanımlama modu **açık kalır** (başka kart denenebilir). `alreadyAssigned` başarı sayılır, mod kapanır.
-- Kartın mevcut sahibi **pasifse** kart yeni kişiye geçer; aktifse çakışma. Kişinin eski kartı kapatılır.
-- Kart sahibi hareket zamanındaki atama geçmişine göre bulunur; atama zaman aralığı yarı açıktır `[başlangıç, bitiş)`.
-- PIN karması: `SHA-256(base64url-çözülmüş salt baytları ‖ PIN'in UTF-8 baytları)`; varsayılan PIN `1234`.
-- QR imzası: anahtar `qrSecret`'in base64url-çözülmüş 32 baytıdır.
-- `hello` gelmeden gelen mesaj işlenmez ve `error` (`helloRequired`) döner; hello zaman aşımında kapanış kodu `1008`.
-- Sunucu 4 KB'tan büyük çerçevede `error` (`badMessage`) döner, bağlantıyı kesmez (ikili çerçeve de aynı).
+Kesin kurallar v1'de sözleşmeye taşındı (`docs/cihaz-api-sozlesmesi.md` §2.2, §2.4-2.6, §4): zamansız okutma, 7 gün / 5 dk
+kuralı, 60 sn çift okuma, yön yeniden hesabı, tanımlama kuralları, `helloRequired` / 1008, 4 KB çerçeve, QR imza anahtarı,
+PIN karması. Burada yalnız sahte sunucuya özgü olanlar kalır:
+
+- `firmware` cihaz durumunun parçasıdır (cihaz başına); eşleşmede varsayılanlar `FW_LATEST` / `FW_MIN`'den gelir.
+- PIN `length` = hane sayısı; varsayılan PIN `1234`.

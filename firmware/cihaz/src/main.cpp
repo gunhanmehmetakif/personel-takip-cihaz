@@ -12,24 +12,32 @@
  ******************************************************************************/
 #include <Arduino.h>
 #include <Preferences.h>
+#include "admin_glue.h"
 #include "board.h"
 #include "cli.h"
 #include "net.h"
 #include "nfc.h"
+#include "qr.h"
 #include "queue.h"
 #include "session.h"
 #include "settings.h"
 #include "timekeeper.h"
 #include "tone.h"
 #include "ui.h"
+#include "ui_setup.h"
 
 #define STATUS_MS 30000
+#define MAINT_MIN_SECTORS 3 // fewer sectors to erase are not worth a screen
+#define MAINT_STEP_MS 30
+#define MAINT_EST_MS 60 // one erase + one loop turn, for the "seconds left" estimate
 
 static QueueHandle_t s_events;    // nfc task -> loop
 static QueueHandle_t s_netEvents; // net task -> loop
 static bool s_queueOk;
 static uint32_t s_bootId;
 static bool s_ready; // setup() got as far as starting the tasks
+static bool s_maint, s_maintFailed;
+static uint32_t s_maintTotal;
 
 static const char *resetName(esp_reset_reason_t r)
 {
@@ -87,6 +95,53 @@ static void queue_setup()
                 (unsigned)rec.deadSlots, (unsigned)s_bootId);
 }
 
+static void maint_show(uint32_t need)
+{
+  uint32_t total = s_maintTotal ? s_maintTotal : 1;
+  if (need > total) need = total;
+  int pct = (int)((total - need) * 100 / total);
+  int secs = (int)((need * MAINT_EST_MS + 999) / 1000);
+  ui_show_maintenance(pct, secs < 1 && need ? 1 : secs);
+}
+
+// Flash erase stalls both cores for milliseconds: only when nothing is going on. A large pile of sectors to erase
+// (first boot, after a cleared queue) gets the maintenance screen with a progress bar.
+static void maintenance_tick()
+{
+  static uint32_t last;
+  if (!s_queueOk) return;
+  uint32_t now = millis();
+  uint32_t need = queue_sectors_need_erase();
+  if (s_maint && need == 0)
+  {
+    s_maint = false;
+    ui_hide_maintenance();
+    session_set_maintenance(false);
+    return;
+  }
+  if (!s_maint && !s_maintFailed && need >= MAINT_MIN_SECTORS && session_idle())
+  {
+    s_maint = true;
+    s_maintTotal = need;
+    session_set_maintenance(true);
+    maint_show(need);
+    last = now;
+    return; // the loop draws the screen once before the first erase
+  }
+  if (now - last < (uint32_t)(s_maint ? MAINT_STEP_MS : 100) || !session_idle()) return;
+  last = now;
+  int r = queue_maintain(nullptr);
+  if (r < 0 && s_maint)
+  {
+    s_maint = false;
+    s_maintFailed = true; // do not loop on a failing erase
+    ui_hide_maintenance();
+    session_set_maintenance(false);
+    return;
+  }
+  if (s_maint) maint_show(queue_sectors_need_erase());
+}
+
 static void print_status()
 {
   static uint32_t last;
@@ -125,11 +180,14 @@ void setup()
   }
   Serial.printf("boot: panel hazir, psram=%u\n", (unsigned)ESP.getFreePsram());
   ui_build();
+  setup_begin();
+  admin_glue_begin();
 
   settings_load();
   time_begin();
   queue_setup();
   session_begin(s_bootId, s_queueOk);
+  qr_begin();
   cli_begin(s_queueOk);
 
   s_events = xQueueCreate(6, sizeof(NfcEvent));
@@ -142,6 +200,7 @@ void setup()
                 g_set.server[0] ? g_set.server : "(yok)", g_set.paired ? g_set.deviceId : "(yok)");
   net_wifi(g_set.ssid, g_set.pass);
   if (g_set.paired) net_ws_start(g_set.wsUrl, g_set.token);
+  setup_open(SETUP_BOOT);
   Serial.println("komutlar icin 'help' yazin");
   s_ready = true;
 }
@@ -175,19 +234,15 @@ void loop()
   cli_poll();
   time_poll();
   session_tick();
+  setup_tick();
+  admin_glue_tick();
+  qr_tick();
   ui_tick();
 
   uint32_t wait = board_poll();
   print_status();
 
-  // Flash erase stalls both cores for milliseconds: only when nothing is going on.
-  static uint32_t lastMaint;
-  uint32_t now = millis();
-  if (s_queueOk && session_idle() && now - lastMaint >= 100)
-  {
-    lastMaint = now;
-    queue_maintain(nullptr);
-  }
+  maintenance_tick();
 
   delay(wait > 20 ? 20 : (wait < 2 ? 2 : wait));
 }
