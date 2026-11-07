@@ -300,9 +300,14 @@ static void layoutIdle()
   int top = 16 + (212 - total) / 2;
   if (top < 8) top = 8;
 
-  lv_obj_set_pos(s_clock, x, top - (cf->line_height - clockH) / 2);
+  // Clock and date are centred over the column (user, 2026-11-07); the notice rows stay left-aligned in the block.
+  lv_obj_set_width(s_clock, colW);
+  lv_obj_set_style_text_align(s_clock, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(s_clock, colX, top - (cf->line_height - clockH) / 2);
   int y = top + clockH + 4;
-  lv_obj_set_pos(s_date, x, y);
+  lv_obj_set_width(s_date, colW);
+  lv_obj_set_style_text_align(s_date, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(s_date, colX, y);
   y += df->line_height + 22;
   lv_obj_set_pos(s_noticeDisc, x, y);
   lv_obj_set_pos(s_notice, x + indent, y + (36 - nf->line_height) / 2);
