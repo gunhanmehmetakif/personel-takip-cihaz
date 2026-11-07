@@ -1,48 +1,51 @@
 # DURUM — Personel Takip Cihazı
 
-Son güncelleme: 2026-11-06. Kararlar: `docs/PRD.md` §8. Sözleşme: `docs/cihaz-api-sozlesmesi.md` (v0). İddialar:
-`docs/BULGULAR.md`. Test düzeni: `docs/test-duzeni.md`. Eski ayrıntılar: `docs/arsiv/`. Panel: ayrı proje
-`C:\Users\MehmetAkif\projeler\kodbox_entegre`. Ekran tasarımları: https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
+Son güncelleme: 2026-11-07. Plan: `docs/PLAN.md`. Kararlar: `docs/PRD.md` §8. Sözleşme: `docs/cihaz-api-sozlesmesi.md`
+(v0). İddialar: `docs/BULGULAR.md` (kapananlar `docs/arsiv/`). Test düzeni: `docs/test-duzeni.md`. Panel: ayrı proje
+`C:\Users\MehmetAkif\projeler\kodbox_entegre`. Ekran tasarımları (35 ekran): https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
 
 ## Fazlar
 
 | Faz | Durum |
 |---|---|
-| Planlama, donanım, kuyruk testi (30/30), C0 sahte sunucu (57 test) | Bitti |
-| C1 Adım A temel (Arduino 3.3.12 + LVGL 9.5) | Bitti, kartta doğrulandı |
-| C1 Adım B ağ, eşleşme, WebSocket, okutma akışı | Bitti, kartta doğrulandı; kalan: uzun süreli bellek testi |
-| Flash yeri açma (C2'den önce) | Sürüyor: fontlar (−70 KB) ve bölüm tablosu bitti, kartta doğrulandı; sırada LVGL |
-| Testler T1-T9 | Bitti (B36-B43); ekran dalgalanması cihazda çözüldü (B41) |
-| Plan (`docs/PLAN.md`, 2026-11-07) | Onaylandı; sırada Adım 0 tasarım tamamlama |
-| C2 kurulum, C3 sonuç ekranları, C4 QR, C5 yönetim + sürüm uyarısı, C6 sözleşme v1 | Başlamadı; plan testlerden sonra |
+| Planlama, donanım, kuyruk testi, C0 sahte sunucu, C1 Adım A + B | Bitti, kartta doğrulandı (kalan: uzun süreli bellek testi, B28) |
+| Testler T1-T9 (`firmware/tests/web-yukleme`, `firmware/tests/ekran-testi`) | Bitti (B36-B43) |
+| PLAN Adım 0 tasarım tamamlama | Bitti: 18 yeni ekran; kullanıcı "genel olarak güzel" (2026-11-07) |
+| PLAN Adım 1-7 | Başlamadı; sırada Adım 1 ortak altyapı |
 
-Kartta doğrulananlar (ayrıntı `docs/arsiv/DURUM-2026-11-06.md`): eşleşme, hello/welcome, kart tanımlama, GİRİŞ/ÇIKIŞ,
-çevrimdışı kuyruk, telefon UID reddi, "Cihazı bul", saatsiz okutma, ilk bağlantı kopması (B15/B16), `reboot`/`unpair`
-(B17), Wire1 kurtarma (B22), 401 reddi (B23/B25), TLS doğrulama (B26). Flash %40,9 (1.608 / 3.932 kB; tek kopya `factory` 3,75 MB, queue 128 KB = 32 blok, B35/B39).
-Denenmeyen: uzun süreli kararlılık (B28), sertifika ad uyuşmazlığı (gerçek panelle), "eşleşme gerekli" ekranı.
-Kartta yeni bölüm tablolu `dev` yazılımı yüklü, sahte sunucuyla eşleşik.
+2026-11-06/07 yapılanlar: başlık fontları daraltıldı; OTA kaldırıldı, güncelleme panelden USB ile (Chrome'dan yükleme
+kartta çalıştı, eşleşme/WiFi/kuyruk korundu); bölüm tablosu tek kopya `factory` 3,75 MB (flash %40,9, 1.608 KB);
+ekran dalgalanması çözüldü (NV3041A 0x65=01 + üretici gamma, `board.cpp`, B41); ikon yolu A8 resim; 39 font, klavye,
+liste, WiFi tarama, QR (162 px), uzun basma ölçüldü (B42/B43). Kartta şu an cihaz yazılımı (`dev`) yüklü, sahte
+sunucuyla eşleşik. Tüm iş commit'li.
 
-## Sıradaki adımlar (`docs/PLAN.md`)
+## Sıradaki adımlar
 
-1. **Adım 0 tasarım tamamlama** (tasarım sayfası): eksik ekranlar PLAN'da listeli; kullanıcı onayı.
-2. Adım 1 ortak altyapı → 2 C3 → 3 C2 → 4 C4 → 5 C5 → 6 dayanıklılık → 7 C6.
-3. Küçük işler (uygun adımda): `nfc.cpp` "kurtarilamaz" logu yalnız değişince; B24; kapatma kodları C5'te (B3);
-   sertifika ad uyuşmazlığı testi gerçek panelle. Flash artık sorun değil: LVGL budama ve sertifika paketi
-   küçültme gerekmiyor (OTA yok, 2026-11-06).
+1. **Adım 1 ortak altyapı** (`firmware/cihaz`), PLAN'daki maddeler: (a) bütün sabit ekran metinleri tek dosyada
+   (`src/ui_text.h` gibi), `fonts/build_fonts.ps1` büyük fontların harflerini bu dosyadan otomatik çıkarır; (b) font
+   setini tasarımın boyutlarına göre üret (ekran-testi'nin `assets/build_fonts.ps1` listesi temel; büyük SC fontlar
+   kısılmış); (c) ikon hattı: tasarım SVG'leri → A8 (`ekran-testi/assets/make_icons.mjs` temel); (d) palet; (e) ekran
+   geçişleri; (f) çizim tamponunu büyütüp liste kaydırma hızını ölç (şimdi 15 kare/sn, `DRAW_LINES 40`).
+   Önce `arastirmaci` ile `ui.cpp`'deki tüm metin/font/renk kullanımlarını çıkar, sonra plan → onay → `gelistirici`.
+2. Adım 2 C3 → 3 C2 → 4 C4 → 5 C5 → 6 dayanıklılık → 7 C6 (`docs/PLAN.md`).
+3. Onay bekleyen öneri: yönetim PIN kuralları (PRD 2026-11-07). C5'te sözleşmeye PIN uzunluğu + USB'den sıfırlama.
+4. Küçük işler: `nfc.cpp` "kurtarilamaz" logu yalnız değişince; B24; kapatma kodları C5'te (B3); sertifika ad
+   uyuşmazlığı testi gerçek panelle; panel USB sayfasında yükleme sonrası port bırakma (B38).
 
 ## Açık konular
 
-- Sözleşme v1 öncesi netleşecekler: sahte sunucu README "belirsiz" bölümü; cihaz seçimleri (canlı sonuç yalnız kuyruk
-  boşken, eşleşmemişken okutma kuyruğa yazılmaz, `capabilities` `["nfc","audio"]`).
+- Sözleşme v1 öncesi: sahte sunucu README "belirsiz" bölümü; `otaUpdate` çıkacak, sürüm alanı (`latestFw`) girecek;
+  cihaz seçimleri (canlı sonuç yalnız kuyruk boşken, eşleşmemişken okutma kuyruğa yazılmaz, `capabilities`).
 - İzinler (panel projesinde netleşecek).
 
 ## Bilinen sorunlar
 
 - DS3231 arızalı (%3,2 hızlı): `USE_RTC=0`; saat alınmadan elektrik kesilirse okutmalar `timeUnknown`.
-- Başlık fontları (`barlowsc_b_88/54/40`) yalnız bugünkü başlıkların harflerini taşır: yeni başlıkta harfler
-  `fonts/build_fonts.ps1`'e (`$resultWord`, `$titles`) eklenip fontlar yeniden üretilmeli, yoksa harf boş çıkar.
-  Tasarımdaki 40/46/64/66 px başlıklar ("Kart atandı", "Güncelleniyor", "%45") C3/C5'te üretilecek.
+- Başlık fontları (`barlowsc_b_88/54/40`) yalnız bugünkü başlıkların harflerini taşır (Adım 1'de otomatikleşecek).
 - WebSockets projede yamalı kopya (`lib/WebSockets/PATCHES.md`); sürüm yükseltirken yamalar yeniden uygulanır.
+- PlatformIO factory'li tablodan sınırı okuyamıyor: `board_upload.maximum_size` elle (B39).
 - Seri port resetinde PN532 SCL'yi tutabiliyor (B20): USB çıkar-tak.
 - Barlow'da `→` yok; başlık fontlarında küçük harf yok; İ/Ş taşar, kutular satır yüksekliğine göre (88 px → 97 px).
+- Agent'lar dosya yazarken string literal içindeki `\n`'yi gerçek satır sonuna çevirebiliyor: görevlere kontrol
+  maddesi ekle, derlemeden önce tara.
 - PN532 mesafesi 3.3V'ta birkaç cm. `pn532_test` yeni platformla derlenmiyor (dokunulmadı).

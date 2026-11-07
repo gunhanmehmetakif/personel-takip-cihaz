@@ -5,7 +5,7 @@ telefonla tarar; giriş/çıkış Kodbox paneline WebSocket ile gider. Bu repo *
 **sözleşmesini** ve geliştirme için **sahte sunucuyu** içerir. Panel ayrı proje: `C:\Users\MehmetAkif\projeler\kodbox_entegre`
 (`kodbox-entegre` tireli olan eskidir, kullanılmaz; eski sistemden veri/kod alınmaz).
 
-Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen sorunlar), `docs/PRD.md` (kararlar),
+Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen sorunlar), `docs/PLAN.md` (onaylı adımlar), `docs/PRD.md` (kararlar),
 `docs/cihaz-api-sozlesmesi.md` (sözleşme; cihaz da sahte sunucu da buna uyar, çelişkide sözleşme kazanır),
 `docs/BULGULAR.md` (iddialar ve doğrulama durumu; "doğrulanmadı" olana dayanarak karar verilmez).
 
@@ -18,6 +18,7 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
 | `firmware/tests/kuyruk-guc-testi/` | Kuyruk güç kesintisi testi (eski platform, `espressif32@7.1.0`) |
 | `firmware/tests/ds3231-testi/` | Bağımsız DS3231 hız testi (RTClib 2.1.4, cihazla aynı platform ve bölüm tablosu) |
 | `firmware/tests/web-yukleme/` | Tarayıcıdan USB yükleme testi (ESP Web Tools 10.4.0; `kopyala.ps1`, `node serve.mjs`, localhost:8090) |
+| `firmware/tests/ekran-testi/` | Ekran testleri (fontlar, ikon yolları, klavye, QR, panel register'ı seri komutla; `src/fonts/*.c` üretilir: `assets/build_fonts.ps1`) |
 | `tools/mock-server/` | Sahte sunucu (Node.js 22 + `ws`): `npm start`, `npm run sim`, `npm test` |
 
 ## Mimari (özet)
@@ -28,6 +29,7 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
   `bootId` + `uptimeMs` ile saklanıp aynı açılışta hesaplanır. Ses MAX98357A
   (IO9/IO14/IO16, P1 5V); kart üstü NS4168 pinleri IO2/41/42 açılışta OUTPUT LOW. Ayrıntı: PRD §4,
   `C:\Users\MehmetAkif\claude\JC4827W543\CLAUDE.md`.
+- **Panel düzeltmesi:** `board.cpp` Arduino_GFX init'inden sonra NV3041A 0x65=0x01 + üretici gamma yazar (dalgalanma, B41).
 - **Platform:** pioarduino `55.03.312-1` (Arduino-ESP32 3.3.12 / IDF 5.5.5), LVGL 9.5.0, Arduino_GFX 1.6.9,
   `links2004/WebSockets` 2.7.3 projede yamalı kopya (`firmware/cihaz/lib/WebSockets`, yamalar `PATCHES.md`). Fontlar: Barlow / Barlow Semi Condensed (OFL), `fonts/build_fonts.ps1` ile
   `lv_font_conv@1.5.3` → `src/fonts/` (Montserrat'ta Türkçe yok).
