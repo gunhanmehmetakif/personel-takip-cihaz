@@ -12,7 +12,7 @@ Son güncelleme: 2026-11-06. Kararlar: `docs/PRD.md` §8. Sözleşme: `docs/ciha
 | C1 Adım A temel (Arduino 3.3.12 + LVGL 9.5) | Bitti, kartta doğrulandı |
 | C1 Adım B ağ, eşleşme, WebSocket, okutma akışı | Bitti, kartta doğrulandı; kalan: uzun süreli bellek testi |
 | Flash yeri açma (C2'den önce) | Sürüyor: fontlar (−70 KB) ve bölüm tablosu bitti, kartta doğrulandı; sırada LVGL |
-| Testler T1-T9 (plan öncesi, PRD §8) | T1 geçti (B38); tek kopyalı tablo tarayıcıdan yüklendi (B39); sırada T2/T3/T9 `firmware/tests/ekran-testi` |
+| Testler T1-T9 (plan öncesi, PRD §8) | T1, T2, T3, T9 bitti (B38-B42); ekran dalgalanması çözüldü (B41, cihazda); sırada T4-T8 |
 | C2 kurulum, C3 sonuç ekranları, C4 QR, C5 yönetim + sürüm uyarısı, C6 sözleşme v1 | Başlamadı; plan testlerden sonra |
 
 Kartta doğrulananlar (ayrıntı `docs/arsiv/DURUM-2026-11-06.md`): eşleşme, hello/welcome, kart tanımlama, GİRİŞ/ÇIKIŞ,

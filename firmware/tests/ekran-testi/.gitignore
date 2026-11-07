@@ -1,0 +1,4 @@
+assets/node_modules/
+assets/.venv/
+.pio/
+src/fonts/*.c
