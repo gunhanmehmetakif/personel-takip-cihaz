@@ -29,8 +29,8 @@
 #define LV_ASSERT_HANDLER abort();
 
 // Fonts: generated Barlow files (src/fonts); the default must exist, so it is ours.
-#define LV_FONT_DEFAULT &lv_font_barlow_med_16
-#define LV_FONT_CUSTOM_DECLARE extern const lv_font_t lv_font_barlow_med_16;
+#define LV_FONT_DEFAULT &lv_font_b500_16
+#define LV_FONT_CUSTOM_DECLARE extern const lv_font_t lv_font_b500_16;
 #define LV_USE_FONT_COMPRESSED 0
 #define LV_FONT_MONTSERRAT_14 0
 

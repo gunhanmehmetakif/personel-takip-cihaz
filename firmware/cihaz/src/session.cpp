@@ -8,6 +8,7 @@
 #include "timekeeper.h"
 #include "tone.h"
 #include "ui.h"
+#include "ui_text.h"
 #include "url.h"
 #include "version.h"
 
@@ -708,10 +709,10 @@ static void update_screen()
   bool known = time_local(time_unix(), tm);
   ui_set_clock(known, tm);
 
-  if (s_revoked) ui_set_notice(NOTICE_ERROR, "Eşleşme geçersiz");
-  else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, "WiFi ayarı gerekli");
-  else if (!g_set.paired) ui_set_notice(NOTICE_WARN, s_pairing ? "Eşleşiyor…" : "Eşleşme gerekli");
-  else ui_set_notice(NOTICE_IDLE, "Kartınızı okutun");
+  if (s_revoked) ui_set_notice(NOTICE_ERROR, T_NOTICE_REVOKED);
+  else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, T_NOTICE_NO_WIFI);
+  else if (!g_set.paired) ui_set_notice(NOTICE_WARN, s_pairing ? T_NOTICE_PAIRING : T_NOTICE_UNPAIRED);
+  else ui_set_notice(NOTICE_IDLE, T_NOTICE_IDLE);
 
   if (s_enr.active)
   {

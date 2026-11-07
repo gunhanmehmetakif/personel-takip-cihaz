@@ -1,0 +1,317 @@
+{
+  "backspace": {
+    "variants": [
+      {
+        "size": 20,
+        "stroke": 2
+      },
+      {
+        "size": 22,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "EslestirmeKodu",
+      "PinGiris",
+      "SunucuAdresi",
+      "WifiSifre"
+    ]
+  },
+  "card": {
+    "variants": [
+      {
+        "size": 18,
+        "stroke": 2
+      },
+      {
+        "size": 20,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "GuncellemeGerekli",
+      "KartAtandi",
+      "KartCakisma",
+      "KartTanimlama"
+    ]
+  },
+  "card_off": {
+    "variants": [
+      {
+        "size": 36,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "KartKullanilamaz"
+    ]
+  },
+  "card_tap": {
+    "variants": [
+      {
+        "size": 20,
+        "stroke": 2
+      },
+      {
+        "size": 46,
+        "stroke": 1.8
+      }
+    ],
+    "screens": [
+      "KartTanimlama",
+      "Main"
+    ]
+  },
+  "check": {
+    "variants": [
+      {
+        "size": 16,
+        "stroke": 3
+      },
+      {
+        "size": 44,
+        "stroke": 2.4
+      },
+      {
+        "size": 54,
+        "stroke": 2.4
+      }
+    ],
+    "screens": [
+      "Acilis",
+      "Giris",
+      "KartAtandi"
+    ]
+  },
+  "chevron_left": {
+    "variants": [
+      {
+        "size": 20,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "SunucuAdresi",
+      "WifiSifre"
+    ]
+  },
+  "close": {
+    "variants": [
+      {
+        "size": 12,
+        "stroke": 3
+      },
+      {
+        "size": 38,
+        "stroke": 2.3
+      }
+    ],
+    "screens": [
+      "Main",
+      "TanimsizKart"
+    ]
+  },
+  "display_off": {
+    "variants": [
+      {
+        "size": 20,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "Bakim"
+    ]
+  },
+  "eye": {
+    "variants": [
+      {
+        "size": 18,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "WifiSifre"
+    ]
+  },
+  "inbox": {
+    "variants": [
+      {
+        "size": 36,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "Kaydedildi",
+      "KayitYeriDolu"
+    ]
+  },
+  "lock": {
+    "variants": [
+      {
+        "size": 16,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "WifiSecimi"
+    ]
+  },
+  "logout": {
+    "variants": [
+      {
+        "size": 40,
+        "stroke": 2.3
+      }
+    ],
+    "screens": [
+      "Cikis"
+    ]
+  },
+  "refresh": {
+    "variants": [
+      {
+        "size": 16,
+        "stroke": 2.2
+      },
+      {
+        "size": 30,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "GuncellemeGerekli",
+      "WifiSecimi"
+    ]
+  },
+  "server": {
+    "variants": [
+      {
+        "size": 16,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "Main"
+    ]
+  },
+  "shift": {
+    "variants": [
+      {
+        "size": 18,
+        "stroke": 2
+      }
+    ],
+    "screens": [
+      "WifiSifre"
+    ]
+  },
+  "speaker": {
+    "variants": [
+      {
+        "size": 38,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "CihaziBul"
+    ]
+  },
+  "unlink": {
+    "variants": [
+      {
+        "size": 36,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "EslesmeYok"
+    ]
+  },
+  "user_x": {
+    "variants": [
+      {
+        "size": 36,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "PersonelPasif"
+    ]
+  },
+  "warning": {
+    "variants": [
+      {
+        "size": 36,
+        "stroke": 2.2
+      },
+      {
+        "size": 44,
+        "stroke": 2.3
+      }
+    ],
+    "screens": [
+      "KartCakisma",
+      "KayitHatasi"
+    ]
+  },
+  "wifi_arc1": {
+    "variants": [
+      {
+        "size": 17,
+        "stroke": 2.4
+      }
+    ],
+    "screens": [
+      "Main"
+    ]
+  },
+  "wifi_arc2": {
+    "variants": [
+      {
+        "size": 17,
+        "stroke": 2.4
+      }
+    ],
+    "screens": [
+      "Main"
+    ]
+  },
+  "wifi_arc3": {
+    "variants": [
+      {
+        "size": 17,
+        "stroke": 2.4
+      }
+    ],
+    "screens": [
+      "Main"
+    ]
+  },
+  "wifi_dot": {
+    "variants": [
+      {
+        "size": 17,
+        "stroke": 3
+      }
+    ],
+    "screens": [
+      "Main"
+    ]
+  },
+  "wifi_off": {
+    "variants": [
+      {
+        "size": 26,
+        "stroke": 2
+      },
+      {
+        "size": 46,
+        "stroke": 2.2
+      }
+    ],
+    "screens": [
+      "Main",
+      "WifiBaglanamadi"
+    ]
+  }
+}

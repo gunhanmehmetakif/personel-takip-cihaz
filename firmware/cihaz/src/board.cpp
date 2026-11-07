@@ -2,6 +2,8 @@
 #include "touch.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <lvgl.h>
 
 #define GFX_BL 1
@@ -20,18 +22,46 @@ static bool s_dirty; // canvas changed since the last push to the panel
 static BoardStats s_stats;
 static uint32_t s_renderStart;
 
+static uint8_t *s_drawBuf2;
+static int s_lines = DRAW_LINES;
+static bool s_dbl = false;
+static bool s_bufPsram = false;
+static uint32_t s_renderStartUs;
+static BoardDrawStats s_draw; // lines/dbl/psram are filled on read
+
 static void on_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px)
 {
+  int64_t t0 = esp_timer_get_time();
   uint32_t w = area->x2 - area->x1 + 1;
   uint32_t h = area->y2 - area->y1 + 1;
   gfx->draw16bitRGBBitmap(area->x1, area->y1, (uint16_t *)px, w, h);
   s_dirty = true;
   lv_display_flush_ready(disp);
+  s_draw.flushCbUs += (uint32_t)(esp_timer_get_time() - t0);
 }
 
 static void on_render_start(lv_event_t *)
 {
   s_renderStart = millis();
+  s_renderStartUs = (uint32_t)esp_timer_get_time();
+}
+
+static void on_render_ready(lv_event_t *)
+{
+  s_draw.renderUs += (uint32_t)esp_timer_get_time() - s_renderStartUs;
+}
+
+// Allocates one draw buffer: internal DMA-capable RAM first, then PSRAM.
+static uint8_t *alloc_draw_buf(size_t size, bool &psram)
+{
+  uint8_t *p = (uint8_t *)heap_caps_aligned_alloc(64, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+  psram = false;
+  if (!p)
+  {
+    p = (uint8_t *)heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    psram = p != nullptr;
+  }
+  return p;
 }
 
 static void on_refr_ready(lv_event_t *)
@@ -137,6 +167,7 @@ bool board_begin()
   lv_display_set_flush_cb(s_disp, on_flush);
   lv_display_add_event_cb(s_disp, on_render_start, LV_EVENT_RENDER_START, NULL);
   lv_display_add_event_cb(s_disp, on_refr_ready, LV_EVENT_REFR_READY, NULL);
+  lv_display_add_event_cb(s_disp, on_render_ready, LV_EVENT_RENDER_READY, NULL);
 
   lv_indev_t *indev = lv_indev_create();
   lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
@@ -150,11 +181,62 @@ uint32_t board_poll()
   if (s_dirty)
   {
     uint32_t t0 = millis();
+    int64_t u0 = esp_timer_get_time();
     gfx->flush();
+    s_draw.pushUs += (uint32_t)(esp_timer_get_time() - u0);
+    s_draw.frames++;
     s_stats.flushMs += millis() - t0;
     s_dirty = false;
   }
   return wait;
+}
+
+bool board_set_draw_buffer(int lines, bool dbl)
+{
+  if (lines < 8 || lines > SCREEN_H || !s_disp) return false;
+  size_t size = (size_t)SCREEN_W * lines * 2;
+
+  bool psram1 = false, psram2 = false;
+  uint8_t *b1 = alloc_draw_buf(size, psram1);
+  if (!b1) return false;
+  uint8_t *b2 = nullptr;
+  if (dbl)
+  {
+    b2 = alloc_draw_buf(size, psram2);
+    if (!b2)
+    {
+      heap_caps_free(b1);
+      return false;
+    }
+  }
+
+  // Called from the loop task between lv_timer_handler runs, so nothing is rendering.
+  uint8_t *old1 = s_drawBuf, *old2 = s_drawBuf2;
+  lv_display_set_buffers(s_disp, b1, b2, size, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  s_drawBuf = b1;
+  s_drawBuf2 = b2;
+  s_lines = lines;
+  s_dbl = dbl;
+  s_bufPsram = psram1 || psram2;
+  if (old1) heap_caps_free(old1);
+  if (old2) heap_caps_free(old2);
+  lv_obj_invalidate(lv_screen_active());
+  return true;
+}
+
+void board_draw_stats(BoardDrawStats &out, bool reset)
+{
+  out = s_draw;
+  out.lines = s_lines;
+  out.dbl = s_dbl;
+  out.psram = s_bufPsram;
+  if (reset)
+  {
+    s_draw.frames = 0;
+    s_draw.renderUs = 0;
+    s_draw.flushCbUs = 0;
+    s_draw.pushUs = 0;
+  }
 }
 
 BoardStats board_take_stats()

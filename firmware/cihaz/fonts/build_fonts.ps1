@@ -1,43 +1,84 @@
 # Generates the LVGL 9 font C files in ../src/fonts from the OFL TTFs in ttf/.
+# Small fonts get the full UI charset; the large ones (sc600_92, sc700_*) get only the letters of the texts in
+# src/ui_text.h marked with their suffix, plus digits and a few symbols.
 # Needs Node.js (npx). Usage: powershell -File fonts/build_fonts.ps1
 $ErrorActionPreference = 'Stop'
 $conv = 'lv_font_conv@1.5.3'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ttf = Join-Path $here 'ttf'
-$out = Join-Path (Split-Path -Parent $here) 'src\fonts'
+$srcDir = Join-Path (Split-Path -Parent $here) 'src'
+$out = Join-Path $srcDir 'fonts'
 New-Item -ItemType Directory -Force $out | Out-Null
 
 # Printable ASCII + Turkish letters + punctuation used in the UI (Barlow has no U+2192 arrow).
 $text = '0x20-0x7E,0xC7,0xE7,0x11E,0x11F,0x130,0x131,0xD6,0xF6,0x15E,0x15F,0xDC,0xFC,0xB7,0x2013,0x2014,0x2026,0xB0'
-# Result word only: "GIRIS" / "CIKIS" (I-dotted \u0130, S-cedilla \u015E, C-cedilla \u00C7); ui.cpp result title, 88 px.
-$resultWord = '0x20,0x47,0x49,0x4B,0x52,0xC7,0x130,0x15E'
-# Letters of the fixed big titles in ui.cpp (TANIMSIZ KART, PERSONEL PASIF, KART ATANDI, TANIMLANAMADI, KAYDEDILDI,
-# BU KART KULLANILAMAZ, KUYRUK DOLU, KAYIT HATASI, ESLEME YOK, BEN BURADAYIM; Turkish I-dotted \u0130 and S-cedilla \u015E).
-# Rule: if a new title is written with these fonts, add its letters here and regenerate the fonts;
-# a missing letter renders blank on screen.
-$titles = '0x20,0x41,0x42,0x44,0x45,0x46,0x48,0x49,0x4B,0x4C,0x4D,0x4E,0x4F,0x50,0x52,0x53,0x54,0x55,0x59,0x5A,0x130,0x15E'
-# Clock: digits, colon, and "-" for "--:--" while the time is unknown.
-$clock = '0x2D,0x30-0x3A'
 
-# name, ttf, size, range
+# Always present in the reduced sets: space, "-", "%", ":" and the digits.
+$fixed = @(0x20, 0x2D, 0x25, 0x3A) + (0x30..0x39)
+
+# name, ttf, size, kind ('full' = $text, 'subset' = letters from ui_text.h)
 $fonts = @(
-  @('barlow_med_13',   'Barlow-Medium.ttf',                 13, $text),
-  @('barlow_med_16',   'Barlow-Medium.ttf',                 16, $text),
-  @('barlow_med_18',   'Barlow-Medium.ttf',                 18, $text),
-  @('barlow_sb_14',    'Barlow-SemiBold.ttf',               14, $text),
-  @('barlow_sb_16',    'Barlow-SemiBold.ttf',               16, $text),
-  @('barlow_sb_20',    'Barlow-SemiBold.ttf',               20, $text),
-  @('barlow_sb_24',    'Barlow-SemiBold.ttf',               24, $text),
-  @('barlow_sb_36',    'Barlow-SemiBold.ttf',               36, $text),
-  @('barlowsc_sb_22',  'BarlowSemiCondensed-SemiBold.ttf',  22, $text),
-  @('barlowsc_sb_92',  'BarlowSemiCondensed-SemiBold.ttf',  92, $clock),
-  @('barlowsc_b_40',   'BarlowSemiCondensed-Bold.ttf',      40, $titles),
-  @('barlowsc_b_54',   'BarlowSemiCondensed-Bold.ttf',      54, $titles),
-  @('barlowsc_b_88',   'BarlowSemiCondensed-Bold.ttf',      88, $resultWord)
+  @('b400_12', 'Barlow-Regular.ttf', 12, 'full'), @('b400_13', 'Barlow-Regular.ttf', 13, 'full'),
+  @('b400_14', 'Barlow-Regular.ttf', 14, 'full'), @('b400_15', 'Barlow-Regular.ttf', 15, 'full'),
+  @('b400_16', 'Barlow-Regular.ttf', 16, 'full'), @('b400_18', 'Barlow-Regular.ttf', 18, 'full'),
+  @('b500_12', 'Barlow-Medium.ttf', 12, 'full'), @('b500_13', 'Barlow-Medium.ttf', 13, 'full'),
+  @('b500_16', 'Barlow-Medium.ttf', 16, 'full'), @('b500_18', 'Barlow-Medium.ttf', 18, 'full'),
+  @('b500_19', 'Barlow-Medium.ttf', 19, 'full'), @('b500_20', 'Barlow-Medium.ttf', 20, 'full'),
+  @('b500_21', 'Barlow-Medium.ttf', 21, 'full'),
+  @('b600_13', 'Barlow-SemiBold.ttf', 13, 'full'), @('b600_14', 'Barlow-SemiBold.ttf', 14, 'full'),
+  @('b600_15', 'Barlow-SemiBold.ttf', 15, 'full'), @('b600_16', 'Barlow-SemiBold.ttf', 16, 'full'),
+  @('b600_17', 'Barlow-SemiBold.ttf', 17, 'full'), @('b600_18', 'Barlow-SemiBold.ttf', 18, 'full'),
+  @('b600_20', 'Barlow-SemiBold.ttf', 20, 'full'), @('b600_22', 'Barlow-SemiBold.ttf', 22, 'full'),
+  @('b600_23', 'Barlow-SemiBold.ttf', 23, 'full'), @('b600_24', 'Barlow-SemiBold.ttf', 24, 'full'),
+  @('b600_26', 'Barlow-SemiBold.ttf', 26, 'full'), @('b600_30', 'Barlow-SemiBold.ttf', 30, 'full'),
+  @('b600_32', 'Barlow-SemiBold.ttf', 32, 'full'), @('b600_36', 'Barlow-SemiBold.ttf', 36, 'full'),
+  @('b700_15', 'Barlow-Bold.ttf', 15, 'full'), @('b700_16', 'Barlow-Bold.ttf', 16, 'full'),
+  @('b700_22', 'Barlow-Bold.ttf', 22, 'full'),
+  @('sc600_22', 'BarlowSemiCondensed-SemiBold.ttf', 22, 'full'),
+  @('sc600_26', 'BarlowSemiCondensed-SemiBold.ttf', 26, 'full'),
+  @('sc600_92', 'BarlowSemiCondensed-SemiBold.ttf', 92, 'subset'),
+  @('sc700_40', 'BarlowSemiCondensed-Bold.ttf', 40, 'subset'),
+  @('sc700_46', 'BarlowSemiCondensed-Bold.ttf', 46, 'subset'),
+  @('sc700_54', 'BarlowSemiCondensed-Bold.ttf', 54, 'subset'),
+  @('sc700_64', 'BarlowSemiCondensed-Bold.ttf', 64, 'subset'),
+  @('sc700_66', 'BarlowSemiCondensed-Bold.ttf', 66, 'subset'),
+  @('sc700_88', 'BarlowSemiCondensed-Bold.ttf', 88, 'subset')
 )
+$names = $fonts | ForEach-Object { $_[0] }
+
+# Read ui_text.h as UTF-8 (Windows PowerShell 5.1 would assume ANSI).
+$header = Get-Content -Raw -Encoding UTF8 (Join-Path $srcDir 'ui_text.h')
+$rx = 'X\(\s*(\w+)\s*,\s*(\w+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)'
+$byFont = @{}
+foreach ($m in [regex]::Matches($header, $rx)) {
+  $suffix = $m.Groups[2].Value
+  if ($names -notcontains $suffix) { throw "ui_text.h: unknown font suffix '$suffix' in $($m.Groups[1].Value)" }
+  # Drop printf conversions (%s, %d, %u, %02d ...); a lone "%" stays.
+  $s = [regex]::Replace($m.Groups[3].Value, '%[-+ 0#]*\d*(\.\d+)?[hlz]*[diuxXsScf]', '')
+  if (-not $byFont.ContainsKey($suffix)) { $byFont[$suffix] = '' }
+  $byFont[$suffix] += $s
+}
+
+function Get-Range([string]$chars) {
+  $cps = @($fixed)
+  foreach ($c in $chars.ToCharArray()) { $cps += [int][char]$c }
+  $cps = @($cps | Sort-Object -Unique)
+  return @{ range = (($cps | ForEach-Object { '0x{0:X}' -f $_ }) -join ','); count = $cps.Count }
+}
+
+Get-ChildItem $out -Filter 'lv_font_*.c' | Remove-Item
 
 foreach ($f in $fonts) {
-  $name, $file, $size, $range = $f
+  $name, $file, $size, $kind = $f
+  if ($kind -eq 'full') { $range = $text }
+  else {
+    $chars = $byFont[$name]
+    # sc700_40 is the fallback for long result titles drawn at sc700_54, so it carries sc700_54's letters too.
+    if ($name -eq 'sc700_40') { $chars += $byFont['sc700_54'] }
+    $r = Get-Range $chars
+    $range = $r.range
+    Write-Host ("  {0}: {1} glyphs: {2}" -f $name, $r.count, $range)
+  }
   $dest = Join-Path $out "lv_font_$name.c"
   Write-Host "font $name ($size px)"
   npx --yes $conv --bpp 4 --size $size --no-compress --format lvgl --lv-font-name "lv_font_$name" `

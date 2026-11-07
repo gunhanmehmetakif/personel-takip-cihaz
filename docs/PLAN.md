@@ -33,3 +33,17 @@ adım sonunda flash ve hız ölçülüp DURUM'a yazılır.
 | 5. C5 yönetim | Uzun basma + PIN, menü (bilgi, parlaklık, ses, WiFi değiştir, sunucu adresi, yeniden başlat, eşleşmeyi kaldır + onay), sürüm + "Güncelleme var" (sözleşme alanı + sahte sunucu + testler), kapatma kodları 4409/4426 (B3), Bakım ekranı | Menüyü baştan sona kullanmak |
 | 6. Dayanıklılık | 24-48 saat, elektrik kesme, WiFi kesintisi, kuyruk dolma, bellek izleme | Cihazı prizde bırakmak, fişi çekmek |
 | 7. C6 teslim | Sözleşme v1 (`otaUpdate` çıkar, sürüm alanı girer); panelde USB güncelleme sayfası (yükleme bitince port bırakılır) | Panelden güncelleme |
+
+## Adım 1 alt adımları (onay 2026-11-07)
+
+Dayanak: tasarım envanteri (35 ekran → 39 font, 7 büyük SC font, 22 ikon / ~33 boyut, 42 renk).
+
+| # | İş | Dosyalar |
+|---|---|---|
+| 1.1 | `src/ui_text.h` (X-makro: ad, font, metin); `build_fonts.ps1` 39 font, büyük SC fontların harfleri ui_text.h'den + rakamlar; ui.cpp/session.cpp metinleri ve font adları | `fonts/`, `src/fonts/`, `src/ui_text.h`, `ui.cpp`, `session.cpp`, `include/lv_conf.h` |
+| 1.2 | İkon hattı: tasarımdan SVG çıkarma + Node/resvg ile A8 C dizisi; WiFi 4 katman | `icons/`, `src/icons/` |
+| 1.3 | Palet `src/ui_palette.h` (tasarım hex'leri) | `ui_palette.h`, `ui.cpp` |
+| 1.4 | Ekran yöneticisi: bekleme kalıcı, diğerleri kur/sil, animasyonsuz; bellek ölçümü | `ui.cpp`, `ui.h` |
+| 1.5 | `dev` vitrini (ikonlar, başlıklar, kaydırma + kare/sn) + açılışta eksik harf kontrolü | yeni `ui_showcase.cpp`, `cli.cpp` |
+| 1.6 | Çizim tamponu 40/68/136 satır × tek/çift ölçümü, seçilen değer | `board.cpp` |
+| 1.7 | dev/release derleme, flash + hız DURUM'a | — |

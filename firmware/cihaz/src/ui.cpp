@@ -2,19 +2,10 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include "fonts/fonts.h"
-
-// Design palette.
-#define C_GROUND 0x11241C
-#define C_SURFACE 0x172E24
-#define C_TEXT 0xF1EEE4
-#define C_MUTED 0xA9B8AE
-#define C_ACCENT 0x7FD19C
-#define C_IN 0x1E7A47
-#define C_OUT 0xE3A33B
-#define C_OUT_TEXT 0x24180A
-#define C_ERROR 0xA8332A
-#define C_SAVED 0x41596B // blue-grey: stored, not confirmed
-#define C_BAR_OFF 0x2E4A3B
+#include "ui_palette.h"
+#include "ui_screens.h"
+#include "ui_showcase.h"
+#include "ui_text.h"
 
 #define SCREEN_W 480
 #define SCREEN_H 272
@@ -89,25 +80,103 @@ static int s_lastServer = -1;
 
 // ---- overlays ----------------------------------------------------------------------
 
+// Panel state lives in plain variables; the objects exist only while the panel is open.
 static lv_obj_t *s_resPanel;
 static lv_obj_t *s_resTitle;
 static lv_obj_t *s_resSub1;
 static lv_obj_t *s_resSub2;
 static uint32_t s_resUntil;
+static ResultView s_resView;
 
-static lv_obj_t *s_enrPanel;
 static lv_obj_t *s_enrName;
 static lv_obj_t *s_enrSecs;
 static void (*s_cancelCb)();
-static int s_enrLast = -1;
+static char s_enrNameStr[56];
+static int s_enrSecsVal = 60;
 
-static lv_obj_t *s_idPanel;
 static uint32_t s_idUntil;
-static bool s_idShown;
 
 static void on_cancel(lv_event_t *)
 {
   if (s_cancelCb) s_cancelCb();
+}
+
+// ---- panel builders ------------------------------------------------------------------
+
+static void panelBase(lv_obj_t *root, uint32_t color)
+{
+  lv_obj_set_style_bg_color(root, lv_color_hex(color), 0);
+  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+}
+
+static void build_enroll(lv_obj_t *root)
+{
+  panelBase(root, pal::GROUND);
+  lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(root, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_all(root, PAD, 0);
+  lv_obj_set_style_pad_row(root, 2, 0);
+  label(root, &lv_font_b600_24, pal::ACCENT, T_ENROLL_TITLE);
+  s_enrName = lineLabel(root, &lv_font_b600_36, pal::TEXT, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
+  lv_label_set_text(s_enrName, s_enrNameStr);
+  s_enrSecs = label(root, &lv_font_sc600_92, pal::TEXT, "");
+  lv_label_set_text_fmt(s_enrSecs, "%d", s_enrSecsVal);
+  label(root, &lv_font_b600_20, pal::TEXT_MUTED, T_ENROLL_HINT);
+  lv_obj_t *btn = lv_button_create(root);
+  lv_obj_remove_style_all(btn);
+  lv_obj_set_size(btn, 200, lv_font_b600_24.line_height + 18);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(pal::ERROR_BG), 0);
+  lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
+  lv_obj_set_style_radius(btn, 12, 0);
+  lv_obj_t *bl = label(btn, &lv_font_b600_24, pal::TEXT, T_ENROLL_CANCEL);
+  lv_obj_center(bl);
+  lv_obj_add_event_cb(btn, on_cancel, LV_EVENT_CLICKED, NULL);
+}
+
+static void destroyed_enroll()
+{
+  s_enrName = nullptr;
+  s_enrSecs = nullptr;
+}
+
+static void result_apply(lv_obj_t *root, const ResultView &v);
+
+static void build_result(lv_obj_t *root)
+{
+  s_resPanel = root;
+  panelBase(root, pal::IN_BG);
+  lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_all(root, PAD, 0);
+  lv_obj_set_style_pad_row(root, 4, 0);
+  s_resTitle = label(root, &lv_font_sc700_88, pal::TEXT, "");
+  lv_label_set_long_mode(s_resTitle, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_width(s_resTitle, SCREEN_W - 2 * PAD);
+  lv_obj_set_style_text_align(s_resTitle, LV_TEXT_ALIGN_CENTER, 0);
+  s_resSub1 = label(root, &lv_font_b600_36, pal::TEXT, "");
+  lv_label_set_long_mode(s_resSub1, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_width(s_resSub1, SCREEN_W - 2 * PAD);
+  lv_obj_set_style_text_align(s_resSub1, LV_TEXT_ALIGN_CENTER, 0);
+  s_resSub2 = label(root, &lv_font_b600_36, pal::TEXT, "");
+  lv_obj_set_width(s_resSub2, SCREEN_W - 2 * PAD);
+  lv_obj_set_style_text_align(s_resSub2, LV_TEXT_ALIGN_CENTER, 0);
+  result_apply(root, s_resView);
+}
+
+static void destroyed_result()
+{
+  s_resPanel = nullptr;
+  s_resTitle = nullptr;
+  s_resSub1 = nullptr;
+  s_resSub2 = nullptr;
+}
+
+static void build_identify(lv_obj_t *root)
+{
+  panelBase(root, pal::TEXT);
+  lv_obj_t *il = label(root, &lv_font_sc700_54, pal::GROUND, T_IDENTIFY);
+  lv_obj_center(il);
 }
 
 void ui_set_enroll_cancel_cb(void (*cb)()) { s_cancelCb = cb; }
@@ -116,94 +185,55 @@ void ui_build()
 {
   lv_obj_t *scr = lv_screen_active();
   lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_color(scr, lv_color_hex(C_GROUND), 0);
+  lv_obj_set_style_bg_color(scr, lv_color_hex(pal::GROUND), 0);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
   // Status bar: boxes follow the font's line_height (the dotted I and cedilla stick out of the cap height).
-  const lv_font_t *barFont = &lv_font_barlow_sb_16;
+  const lv_font_t *barFont = &lv_font_b600_16;
   int barH = barFont->line_height + 12;
-  lv_obj_t *bar = box(scr, 0, 0, SCREEN_W, barH, C_SURFACE, 0);
+  lv_obj_t *bar = box(scr, 0, 0, SCREEN_W, barH, pal::SURFACE, 0);
   for (int i = 0; i < 3; i++)
   {
     int h = 6 + i * 5;
-    s_bars[i] = box(bar, PAD + i * 7, (barH + 16) / 2 - h, 5, h, C_BAR_OFF, 1);
+    s_bars[i] = box(bar, PAD + i * 7, (barH + 16) / 2 - h, 5, h, pal::LEGACY_BAR_OFF, 1);
   }
-  s_wifiText = label(bar, barFont, C_MUTED, "WiFi yok");
+  s_wifiText = label(bar, barFont, pal::TEXT_MUTED, T_WIFI_NONE);
   lv_obj_align(s_wifiText, LV_ALIGN_LEFT_MID, PAD + 28, 0);
 
-  s_dot = box(bar, 190, (barH - 10) / 2, 10, 10, C_ERROR, 5);
-  s_serverText = label(bar, barFont, C_MUTED, "Sunucu yok");
+  s_dot = box(bar, 190, (barH - 10) / 2, 10, 10, pal::ERROR_BG, 5);
+  s_serverText = label(bar, barFont, pal::TEXT_MUTED, T_SERVER_DOWN);
   lv_obj_align(s_serverText, LV_ALIGN_LEFT_MID, 206, 0);
 
-  s_pending = label(bar, barFont, C_MUTED, "Bekleyen 0");
+  char p0[24];
+  snprintf(p0, sizeof(p0), T_PENDING_FMT, 0u);
+  s_pending = label(bar, barFont, pal::TEXT_MUTED, p0);
   lv_obj_align(s_pending, LV_ALIGN_RIGHT_MID, -PAD, 0);
 
   // Clock.
-  s_clock = label(scr, &lv_font_barlowsc_sb_92, C_TEXT, "--:--");
+  s_clock = label(scr, &lv_font_sc600_92, pal::TEXT, T_CLOCK_UNSET);
   lv_obj_align(s_clock, LV_ALIGN_TOP_MID, 0, barH + 6);
-  int y = barH + 6 + lv_font_barlowsc_sb_92.line_height + 2;
-  s_date = lineLabel(scr, &lv_font_barlow_sb_20, C_MUTED, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
+  int y = barH + 6 + lv_font_sc600_92.line_height + 2;
+  s_date = lineLabel(scr, &lv_font_b600_20, pal::TEXT_MUTED, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
   lv_obj_set_pos(s_date, PAD, y);
-  lv_label_set_text(s_date, "Saat ayarlı değil");
-  y += lv_font_barlow_sb_20.line_height + 2;
-  s_name = lineLabel(scr, &lv_font_barlow_med_18, C_ACCENT, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
+  lv_label_set_text(s_date, T_DATE_UNSET);
+  y += lv_font_b600_20.line_height + 2;
+  s_name = lineLabel(scr, &lv_font_b500_18, pal::ACCENT, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
   lv_obj_set_pos(s_name, PAD, y);
 
   // Idle / notice line.
-  const lv_font_t *nf = &lv_font_barlow_sb_36;
+  const lv_font_t *nf = &lv_font_b600_36;
   int nh = nf->line_height + 14;
-  s_noticeBox = box(scr, PAD, SCREEN_H - PAD - nh, SCREEN_W - 2 * PAD, nh, C_SURFACE, 12);
-  s_notice = lineLabel(s_noticeBox, nf, C_ACCENT, SCREEN_W - 2 * PAD - 16, LV_TEXT_ALIGN_CENTER);
+  s_noticeBox = box(scr, PAD, SCREEN_H - PAD - nh, SCREEN_W - 2 * PAD, nh, pal::SURFACE, 12);
+  s_notice = lineLabel(s_noticeBox, nf, pal::ACCENT, SCREEN_W - 2 * PAD - 16, LV_TEXT_ALIGN_CENTER);
   lv_obj_align(s_notice, LV_ALIGN_CENTER, 0, 0);
-  lv_label_set_text(s_notice, "Kartınızı okutun");
+  lv_label_set_text(s_notice, T_NOTICE_IDLE);
 
-  // Enrolment overlay.
-  s_enrPanel = box(scr, 0, 0, SCREEN_W, SCREEN_H, C_GROUND, 0);
-  lv_obj_set_flex_flow(s_enrPanel, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(s_enrPanel, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(s_enrPanel, PAD, 0);
-  lv_obj_set_style_pad_row(s_enrPanel, 2, 0);
-  lv_obj_t *t1 = label(s_enrPanel, &lv_font_barlow_sb_24, C_ACCENT, "Kart tanımlama");
-  (void)t1;
-  s_enrName = lineLabel(s_enrPanel, &lv_font_barlow_sb_36, C_TEXT, SCREEN_W - 2 * PAD, LV_TEXT_ALIGN_CENTER);
-  s_enrSecs = label(s_enrPanel, &lv_font_barlowsc_sb_92, C_TEXT, "60");
-  label(s_enrPanel, &lv_font_barlow_sb_20, C_MUTED, "saniye kaldı · kartı okuyucuya yaklaştırın");
-  lv_obj_t *btn = lv_button_create(s_enrPanel);
-  lv_obj_remove_style_all(btn);
-  lv_obj_set_size(btn, 200, lv_font_barlow_sb_24.line_height + 18);
-  lv_obj_set_style_bg_color(btn, lv_color_hex(C_ERROR), 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-  lv_obj_set_style_bg_opa(btn, LV_OPA_70, LV_STATE_PRESSED);
-  lv_obj_set_style_radius(btn, 12, 0);
-  lv_obj_t *bl = label(btn, &lv_font_barlow_sb_24, C_TEXT, "İptal");
-  lv_obj_center(bl);
-  lv_obj_add_event_cb(btn, on_cancel, LV_EVENT_CLICKED, NULL);
-  lv_obj_add_flag(s_enrPanel, LV_OBJ_FLAG_HIDDEN);
-
-  // Result overlay.
-  s_resPanel = box(scr, 0, 0, SCREEN_W, SCREEN_H, C_IN, 0);
-  lv_obj_set_flex_flow(s_resPanel, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(s_resPanel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_style_pad_all(s_resPanel, PAD, 0);
-  lv_obj_set_style_pad_row(s_resPanel, 4, 0);
-  s_resTitle = label(s_resPanel, &lv_font_barlowsc_b_88, C_TEXT, "");
-  lv_label_set_long_mode(s_resTitle, LV_LABEL_LONG_MODE_WRAP);
-  lv_obj_set_width(s_resTitle, SCREEN_W - 2 * PAD);
-  lv_obj_set_style_text_align(s_resTitle, LV_TEXT_ALIGN_CENTER, 0);
-  s_resSub1 = label(s_resPanel, &lv_font_barlow_sb_36, C_TEXT, "");
-  lv_label_set_long_mode(s_resSub1, LV_LABEL_LONG_MODE_WRAP);
-  lv_obj_set_width(s_resSub1, SCREEN_W - 2 * PAD);
-  lv_obj_set_style_text_align(s_resSub1, LV_TEXT_ALIGN_CENTER, 0);
-  s_resSub2 = label(s_resPanel, &lv_font_barlow_sb_36, C_TEXT, "");
-  lv_obj_set_width(s_resSub2, SCREEN_W - 2 * PAD);
-  lv_obj_set_style_text_align(s_resSub2, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_add_flag(s_resPanel, LV_OBJ_FLAG_HIDDEN);
-
-  // Identify overlay (blinks).
-  s_idPanel = box(scr, 0, 0, SCREEN_W, SCREEN_H, C_TEXT, 0);
-  lv_obj_t *il = label(s_idPanel, &lv_font_barlowsc_b_54, C_GROUND, "BEN BURADAYIM");
-  lv_obj_center(il);
-  lv_obj_add_flag(s_idPanel, LV_OBJ_FLAG_HIDDEN);
+  screens_register(SCR_ENROLL, {build_enroll, destroyed_enroll});
+  screens_register(SCR_RESULT, {build_result, destroyed_result});
+  screens_register(SCR_IDENTIFY, {build_identify, nullptr});
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+  ui_text_check();
+#endif
 }
 
 // ---- idle screen updates -------------------------------------------------------------
@@ -213,43 +243,43 @@ void ui_set_status(int level, bool serverUp, uint32_t pending)
   if (level != s_lastLevel)
   {
     s_lastLevel = level;
-    static const char *names[] = {"WiFi yok", "Zayıf", "Orta", "Güçlü"};
-    static const uint32_t colors[] = {C_MUTED, C_OUT, C_TEXT, C_ACCENT};
+    static const char *names[] = {T_WIFI_NONE, T_WIFI_WEAK, T_WIFI_MEDIUM, T_WIFI_STRONG};
+    static const uint32_t colors[] = {pal::TEXT_MUTED, pal::OUT_BG, pal::TEXT, pal::ACCENT};
     setText(s_wifiText, c_wifi, sizeof(c_wifi), names[level]);
     lv_obj_set_style_text_color(s_wifiText, lv_color_hex(colors[level]), 0);
-    for (int i = 0; i < 3; i++) setColor(s_bars[i], i < level ? colors[level] : C_BAR_OFF);
+    for (int i = 0; i < 3; i++) setColor(s_bars[i], i < level ? colors[level] : pal::LEGACY_BAR_OFF);
   }
   if ((int)serverUp != s_lastServer)
   {
     s_lastServer = serverUp;
-    setColor(s_dot, serverUp ? C_ACCENT : C_ERROR);
-    setText(s_serverText, c_server, sizeof(c_server), serverUp ? "Sunucu bağlı" : "Sunucu yok");
-    lv_obj_set_style_text_color(s_serverText, lv_color_hex(serverUp ? C_TEXT : C_MUTED), 0);
+    setColor(s_dot, serverUp ? pal::ACCENT : pal::ERROR_BG);
+    setText(s_serverText, c_server, sizeof(c_server), serverUp ? T_SERVER_UP : T_SERVER_DOWN);
+    lv_obj_set_style_text_color(s_serverText, lv_color_hex(serverUp ? pal::TEXT : pal::TEXT_MUTED), 0);
   }
   char b[24];
-  snprintf(b, sizeof(b), "Bekleyen %u", (unsigned)pending);
+  snprintf(b, sizeof(b), T_PENDING_FMT, (unsigned)pending);
   if (strcmp(b, c_pending) != 0)
   {
     setText(s_pending, c_pending, sizeof(c_pending), b);
-    lv_obj_set_style_text_color(s_pending, lv_color_hex(pending ? C_OUT : C_MUTED), 0);
+    lv_obj_set_style_text_color(s_pending, lv_color_hex(pending ? pal::OUT_BG : pal::TEXT_MUTED), 0);
   }
 }
 
 void ui_set_clock(bool known, const struct tm &t)
 {
-  static const char *days[] = {"Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"};
-  static const char *months[] = {"Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
-                                 "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"};
+  static const char *days[] = {T_DAY_SUN, T_DAY_MON, T_DAY_TUE, T_DAY_WED, T_DAY_THU, T_DAY_FRI, T_DAY_SAT};
+  static const char *months[] = {T_MONTH_JAN, T_MONTH_FEB, T_MONTH_MAR, T_MONTH_APR, T_MONTH_MAY, T_MONTH_JUN,
+                                 T_MONTH_JUL, T_MONTH_AUG, T_MONTH_SEP, T_MONTH_OCT, T_MONTH_NOV, T_MONTH_DEC};
   char hm[8], dl[40];
   if (known)
   {
     snprintf(hm, sizeof(hm), "%02d:%02d", t.tm_hour, t.tm_min);
-    snprintf(dl, sizeof(dl), "%d %s %d · %s", t.tm_mday, months[t.tm_mon % 12], t.tm_year + 1900, days[t.tm_wday % 7]);
+    snprintf(dl, sizeof(dl), T_DATE_FMT, t.tm_mday, months[t.tm_mon % 12], t.tm_year + 1900, days[t.tm_wday % 7]);
   }
   else
   {
-    snprintf(hm, sizeof(hm), "--:--");
-    snprintf(dl, sizeof(dl), "Saat ayarlı değil");
+    snprintf(hm, sizeof(hm), "%s", T_CLOCK_UNSET);
+    snprintf(dl, sizeof(dl), "%s", T_DATE_UNSET);
   }
   setText(s_clock, c_clock, sizeof(c_clock), hm);
   setText(s_date, c_date, sizeof(c_date), dl);
@@ -259,12 +289,12 @@ void ui_set_device_name(const char *name) { setText(s_name, c_name, sizeof(c_nam
 
 void ui_set_notice(NoticeLevel level, const char *text)
 {
-  uint32_t bg = C_SURFACE, fg = C_ACCENT;
+  uint32_t bg = pal::SURFACE, fg = pal::ACCENT;
   switch (level)
   {
-  case NOTICE_INFO: fg = C_TEXT; break;
-  case NOTICE_WARN: bg = C_OUT; fg = C_OUT_TEXT; break;
-  case NOTICE_ERROR: bg = C_ERROR; fg = C_TEXT; break;
+  case NOTICE_INFO: fg = pal::TEXT; break;
+  case NOTICE_WARN: bg = pal::OUT_BG; fg = pal::OUT_TEXT; break;
+  case NOTICE_ERROR: bg = pal::ERROR_BG; fg = pal::TEXT; break;
   default: break;
   }
   setColor(s_noticeBox, bg);
@@ -302,52 +332,52 @@ static void dative(const char *name, char *out, size_t cap)
   snprintf(out, cap, "%s'%s%s", name, endsVowel ? "y" : "", suffix);
 }
 
-void ui_show_result(const ResultView &v, uint32_t ms)
+static void result_apply(lv_obj_t *root, const ResultView &v)
 {
-  uint32_t bg = C_ERROR, fg = C_TEXT;
+  uint32_t bg = pal::ERROR_BG, fg = pal::TEXT;
   const char *title = "";
   char sub1[96] = "";
   const char *sub2 = v.time;
-  // Title fonts carry only these letters; see fonts/build_fonts.ps1 ($resultWord, $titles).
+  // Title fonts carry only the letters of ui_text.h; see fonts/build_fonts.ps1.
   switch (v.kind)
   {
-  case RES_IN: bg = C_IN; title = "GİRİŞ"; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_OUT: bg = C_OUT; fg = C_OUT_TEXT; title = "ÇIKIŞ"; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_UNKNOWN: title = "TANIMSIZ KART"; break;
-  case RES_INACTIVE: title = "PERSONEL PASİF"; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
-  case RES_ENROLLED: bg = C_IN; title = "KART ATANDI"; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
+  case RES_IN: bg = pal::IN_BG; title = T_RESULT_IN; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
+  case RES_OUT: bg = pal::OUT_BG; fg = pal::OUT_TEXT; title = T_RESULT_OUT; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
+  case RES_UNKNOWN: title = T_RESULT_UNKNOWN; break;
+  case RES_INACTIVE: title = T_RESULT_INACTIVE; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
+  case RES_ENROLLED: bg = pal::IN_BG; title = T_RESULT_ENROLLED; snprintf(sub1, sizeof(sub1), "%s", v.name); break;
   case RES_CONFLICT:
   {
-    title = "TANIMLANAMADI";
+    title = T_RESULT_CONFLICT;
     char d[80];
     dative(v.name, d, sizeof(d));
-    snprintf(sub1, sizeof(sub1), "Bu kart %s tanımlı", d);
+    snprintf(sub1, sizeof(sub1), T_RESULT_CONFLICT_FMT, d);
     break;
   }
-  case RES_SAVED: bg = C_SAVED; title = "KAYDEDİLDİ"; snprintf(sub1, sizeof(sub1), "Bağlantı gelince gönderilecek"); break;
-  case RES_RANDOM: title = "BU KART KULLANILAMAZ"; snprintf(sub1, sizeof(sub1), "Kart her okutmada farklı kimlik veriyor"); break;
-  case RES_QUEUE_FULL: title = "KUYRUK DOLU"; snprintf(sub1, sizeof(sub1), "Yöneticiye haber verin"); break;
-  case RES_QUEUE_ERROR: title = "KAYIT HATASI"; break;
-  case RES_UNPAIRED: title = "EŞLEŞME YOK"; snprintf(sub1, sizeof(sub1), "Cihaz henüz eşleşmedi"); break;
+  case RES_SAVED: bg = pal::LEGACY_SAVED; title = T_RESULT_SAVED; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_SAVED_SUB); break;
+  case RES_RANDOM: title = T_RESULT_RANDOM; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_RANDOM_SUB); break;
+  case RES_QUEUE_FULL: title = T_RESULT_QUEUE_FULL; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_QUEUE_FULL_SUB); break;
+  case RES_QUEUE_ERROR: title = T_RESULT_QUEUE_ERROR; break;
+  case RES_UNPAIRED: title = T_RESULT_UNPAIRED; snprintf(sub1, sizeof(sub1), "%s", T_RESULT_UNPAIRED_SUB); break;
   }
 
-  const lv_font_t *tf = &lv_font_barlowsc_b_88;
+  const lv_font_t *tf = &lv_font_sc700_88;
   if (v.kind != RES_IN && v.kind != RES_OUT)
   {
-    tf = &lv_font_barlowsc_b_54;
-    if (textWidth(title, tf) > SCREEN_W - 2 * PAD - 8) tf = &lv_font_barlowsc_b_40;
+    tf = &lv_font_sc700_54;
+    if (textWidth(title, tf) > SCREEN_W - 2 * PAD - 8) tf = &lv_font_sc700_40;
   }
-  setColor(s_resPanel, bg);
+  setColor(root, bg);
   lv_obj_set_style_text_font(s_resTitle, tf, 0);
   lv_obj_set_style_text_color(s_resTitle, lv_color_hex(fg), 0);
   lv_label_set_text(s_resTitle, title);
 
   // Long names drop to the smaller font before they wrap.
-  const lv_font_t *sf = &lv_font_barlow_sb_36;
+  const lv_font_t *sf = &lv_font_b600_36;
   if ((v.kind == RES_IN || v.kind == RES_OUT || v.kind == RES_ENROLLED || v.kind == RES_INACTIVE) &&
       textWidth(sub1, sf) > SCREEN_W - 2 * PAD - 8)
-    sf = &lv_font_barlow_sb_24;
-  if (v.kind == RES_SAVED || v.kind == RES_RANDOM || v.kind == RES_QUEUE_FULL || v.kind == RES_UNPAIRED) sf = &lv_font_barlow_sb_24;
+    sf = &lv_font_b600_24;
+  if (v.kind == RES_SAVED || v.kind == RES_RANDOM || v.kind == RES_QUEUE_FULL || v.kind == RES_UNPAIRED) sf = &lv_font_b600_24;
   lv_obj_set_style_text_font(s_resSub1, sf, 0);
   lv_obj_set_style_text_color(s_resSub1, lv_color_hex(fg), 0);
   lv_label_set_text(s_resSub1, sub1);
@@ -358,60 +388,71 @@ void ui_show_result(const ResultView &v, uint32_t ms)
   lv_label_set_text(s_resSub2, sub2);
   if (sub2[0]) lv_obj_remove_flag(s_resSub2, LV_OBJ_FLAG_HIDDEN);
   else lv_obj_add_flag(s_resSub2, LV_OBJ_FLAG_HIDDEN);
+}
 
-  lv_obj_remove_flag(s_resPanel, LV_OBJ_FLAG_HIDDEN);
+void ui_show_result(const ResultView &v, uint32_t ms)
+{
+  s_resView = v;
+  if (screens_is_open(SCR_RESULT)) result_apply(s_resPanel, s_resView);
+  else screens_open(SCR_RESULT); // build applies the stored view
   s_resUntil = millis() + ms;
   if (!s_resUntil) s_resUntil = 1;
 }
 
-bool ui_result_active() { return s_resUntil != 0; }
+bool ui_result_active() { return s_resUntil != 0 && screens_is_open(SCR_RESULT); }
 
 // ---- enrolment ---------------------------------------------------------------------------
 
 void ui_enroll_show(const char *staffName, int secsLeft)
 {
-  static char nameCache[56];
-  if (strncmp(nameCache, staffName, sizeof(nameCache)) != 0)
-  {
-    snprintf(nameCache, sizeof(nameCache), "%s", staffName);
-    lv_label_set_text(s_enrName, staffName);
-  }
   if (secsLeft < 0) secsLeft = 0;
-  if (secsLeft != s_enrLast)
+  bool nameChanged = strncmp(s_enrNameStr, staffName, sizeof(s_enrNameStr)) != 0;
+  if (nameChanged) snprintf(s_enrNameStr, sizeof(s_enrNameStr), "%s", staffName);
+  bool secsChanged = secsLeft != s_enrSecsVal;
+  s_enrSecsVal = secsLeft;
+  if (!screens_is_open(SCR_ENROLL))
   {
-    s_enrLast = secsLeft;
-    lv_label_set_text_fmt(s_enrSecs, "%d", secsLeft);
+    screens_open(SCR_ENROLL); // build reads the stored name and seconds
+    return;
   }
-  lv_obj_remove_flag(s_enrPanel, LV_OBJ_FLAG_HIDDEN);
+  if (nameChanged) lv_label_set_text(s_enrName, s_enrNameStr);
+  if (secsChanged) lv_label_set_text_fmt(s_enrSecs, "%d", s_enrSecsVal);
 }
 
 void ui_enroll_hide()
 {
-  lv_obj_add_flag(s_enrPanel, LV_OBJ_FLAG_HIDDEN);
-  s_enrLast = -1;
+  screens_close(SCR_ENROLL);
+  s_enrSecsVal = 60;
 }
 
-bool ui_enroll_active() { return !lv_obj_has_flag(s_enrPanel, LV_OBJ_FLAG_HIDDEN); }
+bool ui_enroll_active() { return screens_is_open(SCR_ENROLL); }
 
 // ---- identify / tick -----------------------------------------------------------------------
 
 void ui_identify(bool on)
 {
   s_idUntil = on ? millis() + 4000 : 0;
-  if (!on && s_idShown)
+  if (on)
   {
-    lv_obj_add_flag(s_idPanel, LV_OBJ_FLAG_HIDDEN);
-    s_idShown = false;
+    // Built once; ui_tick blinks it with the HIDDEN flag.
+    bool fresh = !screens_is_open(SCR_IDENTIFY);
+    lv_obj_t *r = screens_open(SCR_IDENTIFY);
+    if (r && fresh) lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
   }
+  else screens_close(SCR_IDENTIFY);
 }
 
 void ui_tick()
 {
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+  showcase_tick();
+#endif
   uint32_t now = millis();
+  if (s_resUntil && !screens_is_open(SCR_RESULT)) s_resUntil = 0; // closed from outside (dev command)
   if (s_resUntil && (int32_t)(now - s_resUntil) >= 0)
   {
     s_resUntil = 0;
-    lv_obj_add_flag(s_resPanel, LV_OBJ_FLAG_HIDDEN);
+    screens_close(SCR_RESULT);
   }
   if (s_idUntil)
   {
@@ -419,11 +460,11 @@ void ui_tick()
     else
     {
       bool show = (now / 350) % 2 == 0;
-      if (show != s_idShown)
+      lv_obj_t *r = screens_root(SCR_IDENTIFY);
+      if (r && show == lv_obj_has_flag(r, LV_OBJ_FLAG_HIDDEN))
       {
-        s_idShown = show;
-        if (show) lv_obj_remove_flag(s_idPanel, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_idPanel, LV_OBJ_FLAG_HIDDEN);
+        if (show) lv_obj_remove_flag(r, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
       }
     }
   }

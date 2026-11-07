@@ -1,11 +1,16 @@
 #include "cli.h"
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include "net.h"
 #include "nfc.h"
 #include "queue.h"
 #include "session.h"
 #include "settings.h"
 #include "tone.h"
+#include "ui.h"
+#include "ui_screens.h"
+#include "ui_showcase.h"
+#include "board.h"
 #include "url.h"
 
 #define PW_TIMEOUT_MS 60000
@@ -24,6 +29,9 @@ static void help()
 {
   Serial.println("komutlar: wifi <ssid> | server <url> | pair <8 hane> | unpair | status | wsstest <wss url>");
   Serial.println("          a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+  Serial.println("          mem | ui open|close enroll|result|identify | vitrin [1|2|3|kapat] | tampon <satir> <1|2> (yalniz dev)");
+#endif
 }
 
 static void set_rtc(const char *s)
@@ -60,6 +68,89 @@ static void cmd_server(const char *arg)
   settings_save_server();
   Serial.printf("server: ayarlandi %s\n", g_set.server);
 }
+
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+// LVGL uses the C library malloc (LV_STDLIB_CLIB), so heap_caps shows everything it allocates.
+static void cmd_mem()
+{
+  Serial.printf("mem: internal bos=%u en buyuk blok=%u | psram bos=%u\n",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+static void cmd_ui(const char *arg)
+{
+  bool open;
+  if (strncmp(arg, "open ", 5) == 0) open = true;
+  else if (strncmp(arg, "close ", 6) == 0) open = false;
+  else
+  {
+    Serial.println("ui: HATA, ornek: ui open enroll | ui close result (enroll, result, identify)");
+    return;
+  }
+  const char *which = arg + (open ? 5 : 6);
+  while (*which == ' ') which++;
+  if (strcmp(which, "enroll") == 0)
+  {
+    if (open) ui_enroll_show("Ahmet Yılmaz", 42);
+    else ui_enroll_hide();
+  }
+  else if (strcmp(which, "result") == 0)
+  {
+    if (open)
+    {
+      ResultView v = {};
+      v.kind = RES_IN;
+      snprintf(v.name, sizeof(v.name), "%s", "Ahmet Yılmaz");
+      snprintf(v.time, sizeof(v.time), "%s", "08:57");
+      ui_show_result(v, 5000);
+    }
+    else screens_close(SCR_RESULT);
+  }
+  else if (strcmp(which, "identify") == 0)
+  {
+    if (open) screens_open(SCR_IDENTIFY);
+    else screens_close(SCR_IDENTIFY);
+  }
+  else Serial.println("ui: HATA, ekran: enroll | result | identify");
+}
+
+static void cmd_vitrin(const char *arg)
+{
+  if (strcmp(arg, "kapat") == 0)
+  {
+    showcase_close();
+    return;
+  }
+  int page = 1;
+  if (arg[0])
+  {
+    if (arg[1] || arg[0] < '1' || arg[0] > '3')
+    {
+      Serial.println("vitrin: HATA, ornek: vitrin | vitrin 2 | vitrin kapat (sayfa 1-3)");
+      return;
+    }
+    page = arg[0] - '0';
+  }
+  showcase_open(page);
+}
+
+static void cmd_tampon(const char *arg)
+{
+  int lines = 0, n = 0, used = 0;
+  if (sscanf(arg, "%d %d%n", &lines, &n, &used) != 2 || arg[used] != 0 || (n != 1 && n != 2))
+  {
+    Serial.println("tampon: HATA, ornek: tampon 40 2 (satir 8-272, 1=tek 2=cift)");
+    return;
+  }
+  bool ok = board_set_draw_buffer(lines, n == 2);
+  BoardDrawStats st;
+  board_draw_stats(st, true);
+  Serial.printf("tampon: %s, simdi %d satir %s %s\n", ok ? "tamam" : "HATA (eski ayar korundu)", st.lines,
+                st.dbl ? "cift" : "tek", st.psram ? "psram" : "dahili");
+}
+#endif
 
 static void cmd_pair(const char *arg)
 {
@@ -132,6 +223,12 @@ static void process_line(char *line)
   {
     if (!net_wstest(a)) Serial.println("wsstest: kuyruk dolu");
   }
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+  else if (strcmp(line, "mem") == 0) cmd_mem();
+  else if (strcmp(line, "ui") == 0) cmd_ui(a);
+  else if (strcmp(line, "vitrin") == 0) cmd_vitrin(a);
+  else if (strcmp(line, "tampon") == 0) cmd_tampon(a);
+#endif
   else if (strcmp(line, "help") == 0) help();
   else if (strcmp(line, "a") == 0 && s_queueOk)
   {

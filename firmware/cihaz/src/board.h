@@ -23,5 +23,22 @@ struct BoardStats
 };
 BoardStats board_take_stats();
 
+// Reallocates the LVGL draw buffer(s) at run time: one or two of 480 x lines x 2 bytes, internal DMA RAM
+// first, PSRAM otherwise. lines 8..272. On failure the old setup is kept and false is returned.
+// Call from the loop task only (never from inside an LVGL callback).
+bool board_set_draw_buffer(int lines, bool dbl);
+
+struct BoardDrawStats
+{
+  int lines;           // current buffer height
+  bool dbl;            // two buffers
+  bool psram;          // at least one buffer lives in PSRAM
+  uint32_t frames;     // canvas pushes to the panel (gfx->flush) since the last reset
+  uint32_t renderUs;   // total LVGL render time (RENDER_START..RENDER_READY, includes flush cb)
+  uint32_t flushCbUs;  // total time inside on_flush (canvas copy)
+  uint32_t pushUs;     // total time inside gfx->flush
+};
+void board_draw_stats(BoardDrawStats &out, bool reset);
+
 // Backlight, 0-100 (floored at 10 so a bad setting cannot leave the screen dark).
 void board_set_brightness(uint8_t percent);
