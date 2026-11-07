@@ -1,43 +1,48 @@
 # DURUM — Personel Takip Cihazı
 
-Son güncelleme: 2026-11-07. Plan: `docs/PLAN.md`. Kararlar: `docs/PRD.md` §8. Sözleşme: `docs/cihaz-api-sozlesmesi.md`
-(v0). İddialar: `docs/BULGULAR.md` (kapananlar `docs/arsiv/`). Test düzeni: `docs/test-duzeni.md`. Panel: ayrı proje
-`C:\Users\MehmetAkif\projeler\kodbox_entegre`. Ekran tasarımları (35 ekran): https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
+Son güncelleme: 2026-11-07 (oturum kapanışı). Plan: `docs/PLAN.md`. Kararlar: `docs/PRD.md` §8. Sözleşme:
+`docs/cihaz-api-sozlesmesi.md` (**v1**). İddialar: `docs/BULGULAR.md`. Test düzeni: `docs/test-duzeni.md`. Panel devri:
+`docs/PANEL-DEVIR.md`. Ekran tasarımları: https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
 
 ## Fazlar
 
 | Faz | Durum |
 |---|---|
-| Planlama, donanım, kuyruk, C0 sahte sunucu, C1, testler T1-T9, Adım 0 tasarım, Adım 1 altyapı | Bitti |
-| Hızlandırma (canvas'sız bölge itme) | Bitti: kaydırma 12 → 19 kare/sn, itme 41 → 19 ms (B44). Eski yol `itme tam` (dev) |
-| Adım 2 günlük ekranlar, 3 kurulum, 4 QR, 5 yönetim + bağlantılar | Kodlandı, derlendi, kartta açılış/sürüm/4409/4426 seri testle doğrulandı (2026-11-07). **Kullanıcının ekran testi bekliyor** |
+| Planlama, donanım, kuyruk, C0, C1, testler T1-T9, Adım 0 tasarım, Adım 1 altyapı | Bitti |
+| Hızlı ekran itme (canvas'sız bölge) | Bitti: kaydırma 12 → 19 kare/sn (B44); eski yol dev'de `itme tam` |
+| Adım 2 günlük ekranlar, 3 kurulum, 4 QR, 5 yönetim (+ cihazı sıfırla) | Bitti. Kullanıcı kartta denedi: kart, QR, kurulum baştan, düzeltmeler (İ/Ş, saat ortalı) |
 | Sözleşme v1 + sahte sunucu | Bitti, `npm test` 65/65 |
-| Adım 6 dayanıklılık | Kullanıcıyla yapılacak (24-48 saat, fiş çekme, WiFi kesme) |
-| Adım 7 teslim | Sözleşme v1 bitti; panelde USB güncelleme sayfası panel projesinde (`kodbox_entegre`) |
+| Adım 6 dayanıklılık | Yapılmadı (kullanıcıyla) |
+| Adım 7 teslim | Sözleşme v1 bitti; panel tarafı panel projesine devredildi (`docs/PANEL-DEVIR.md`) |
 
-Flash: release 1.970 KB (%50,1), dev 1.998 KB. Kartta `dev`, sahte sunucuyla eşleşik.
+Sürüm 0.2.1 (yapımcı satırı: açılış, yönetim menüsü, yükleme sayfası). Flash: release ~1.97 MB (%50), dev ~2.0 MB.
+Kartta 0.2.0 dev; 0.2.1 `firmware/tests/web-yukleme/bin`'de hazır. **Tarayıcıdan 0.2.1 yükleme testi sonucu
+alınmadı** (kullanıcı yapacaktı: "Güncelleme var" görünmeli, yükleme sonrası kaybolmalı, eşleşme korunmalı).
+
+Seri komutlar (dev): `mem`, `ui open|close <ekran>`, `ui demo <durum>`, `vitrin [1-3]`, `tampon <satır> <1|2>`,
+`itme tam|bolge`, `admin ac|pin|menu|onay|sifirla`, `status`. Sahte sunucu kancaları: `POST /admin/api/firmware
+{latest,min}`, `POST /admin/api/faults {close4409|close4426}`.
 
 ## Sıradaki adımlar
 
-1. Kullanıcı ekran testi (son mesajdaki liste): bekleme, kart okutma, kurulum baştan, QR + telefon, uzun basma + PIN + menü, sürüm uyarıları. Bulunan sorunlar düzeltilir.
-2. Adım 6 dayanıklılık: 24-48 saat prizde; fiş çekme (kuyruk), WiFi kesme; `mem` ile bellek izleme.
-3. Panel projesi: USB güncelleme sayfası (yükleme bitince port bırak, B38), PIN sıfırlama, `firmware {latest,min}` ve `adminPin.length` alanları.
-4. Küçük işler: PIN ekranındaki "Gir" tuşu işlevsiz (otomatik kontrol); klavyede Sil/Shift metin (ikon değil); `nfc.cpp` "kurtarilamaz" logu; B24; sertifika ad uyuşmazlığı testi gerçek panelle.
+1. 0.2.1 USB yükleme testinin sonucunu kullanıcıya sor (yoksa: `node firmware/tests/web-yukleme/serve.mjs`,
+   sahte sunucu `npm start`, Chrome'da localhost:8090).
+2. Adım 6 dayanıklılık: 24-48 saat prizde; fiş çekme (kuyruk sağlam mı), WiFi kesme; arada `mem`.
+3. Panel projesi (`kodbox_entegre`, ayrı oturum): `docs/PANEL-DEVIR.md`'ye göre. Sözleşme değişirse önce burada
+   sözleşme + sahte sunucu + testler.
+4. Küçük işler: PIN ekranında "Gir" tuşu işlevsiz (otomatik kontrol); klavyede Sil/Shift metin (ikon değil); kurulumda
+   http/https ipucu (kullanıcıya soruldu, cevap yok); `nfc.cpp` "kurtarilamaz" logu; B24; sertifika ad testi gerçek panelle.
 
 ## Açık konular
 
-- Sözleşme v1 öncesi: sahte sunucu README "belirsiz" bölümü; `otaUpdate` çıkacak, sürüm alanı (`latestFw`) girecek;
-  cihaz seçimleri (canlı sonuç yalnız kuyruk boşken, eşleşmemişken okutma kuyruğa yazılmaz, `capabilities`).
-- İzinler (panel projesinde netleşecek).
+- Sözleşme §5: PIN sıfırlama yöntemi, `adminPin` yoksa davranış (şu an PIN'siz menü), `firmware` kapsamı, kuyruk hızı.
 
 ## Bilinen sorunlar
 
 - DS3231 arızalı (%3,2 hızlı): `USE_RTC=0`; saat alınmadan elektrik kesilirse okutmalar `timeUnknown`.
-- Başlık fontları (`barlowsc_b_88/54/40`) yalnız bugünkü başlıkların harflerini taşır (Adım 1'de otomatikleşecek).
-- WebSockets projede yamalı kopya (`lib/WebSockets/PATCHES.md`); sürüm yükseltirken yamalar yeniden uygulanır.
-- PlatformIO factory'li tablodan sınırı okuyamıyor: `board_upload.maximum_size` elle (B39).
 - Seri port resetinde PN532 SCL'yi tutabiliyor (B20): USB çıkar-tak.
-- Barlow'da `→` yok; başlık fontlarında küçük harf yok; İ/Ş taşar, kutular satır yüksekliğine göre (88 px → 97 px).
-- Agent'lar dosya yazarken string literal içindeki `\n`'yi gerçek satır sonuna çevirebiliyor: görevlere kontrol
-  maddesi ekle, derlemeden önce tara.
-- PN532 mesafesi 3.3V'ta birkaç cm. `pn532_test` yeni platformla derlenmiyor (dokunulmadı).
+- WebSockets projede yamalı kopya (`lib/WebSockets/PATCHES.md`, kapanış kodu yaması dahil).
+- PlatformIO factory'li tablodan sınırı okuyamıyor: `board_upload.maximum_size` elle (B39).
+- Agent'lar string literal içindeki `\n`'yi gerçek satır sonuna çevirebiliyor: derlemeden önce tara. PowerShell 5.1
+  `Set-Content -Encoding UTF8` BOM ekler; Python düzenlemeleri Bash heredoc'ta Türkçe/ters bölüyü bozuyor (dosyaya yaz).
+- Yeni metin eklenince `fonts/build_fonts.ps1` çalıştırılmalı (büyük fontlar yalnız `ui_text*.h` harflerini taşır).

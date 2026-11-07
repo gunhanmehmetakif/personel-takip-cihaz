@@ -13,7 +13,7 @@
   X(T_SETUP_D_CONNECTED, b400_13, "Bağlandı") \
   X(T_SETUP_D_NOT_PAIRED, b400_13, "Eşleşme gerekli") \
   X(T_SETUP_D_TIME_FMT, b400_13, "%02d:%02d") \
-  X(T_SETUP_VERSION_FMT, b400_12, "Sürüm %s") \
+  X(T_SETUP_VERSION_FMT, b400_12, "Sürüm %s · Mehmet Akif GÜNHAN") \
   /* step captions */ \
   X(T_SETUP_STEP_1, b500_13, "Kurulum, adım 1 / 3") \
   X(T_SETUP_STEP_2, b500_13, "Kurulum, adım 2 / 3") \

@@ -13,8 +13,8 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
 
 | Yol | İçerik |
 |---|---|
-| `docs/` | PRD, DURUM, sözleşme v0 |
-| `firmware/cihaz/` | Gerçek cihaz yazılımı (PlatformIO, ortamlar `dev` / `release`) |
+| `docs/` | PRD, DURUM, sözleşme v1, `PANEL-DEVIR.md` (panel projesine devir) |
+| `firmware/cihaz/` | Gerçek cihaz yazılımı (PlatformIO, ortamlar `dev` / `release`); `icons/` tasarım SVG → A8 (`node extract_icons.mjs`, `make_icons.mjs`), `fonts/build_fonts.ps1` |
 | `firmware/tests/kuyruk-guc-testi/` | Kuyruk güç kesintisi testi (eski platform, `espressif32@7.1.0`) |
 | `firmware/tests/ds3231-testi/` | Bağımsız DS3231 hız testi (RTClib 2.1.4, cihazla aynı platform ve bölüm tablosu) |
 | `firmware/tests/web-yukleme/` | Tarayıcıdan USB yükleme testi (ESP Web Tools 10.4.0; `kopyala.ps1`, `node serve.mjs`, localhost:8090) |
@@ -29,6 +29,10 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
   `bootId` + `uptimeMs` ile saklanıp aynı açılışta hesaplanır. Ses MAX98357A
   (IO9/IO14/IO16, P1 5V); kart üstü NS4168 pinleri IO2/41/42 açılışta OUTPUT LOW. Ayrıntı: PRD §4,
   `C:\Users\MehmetAkif\claude\JC4827W543\CLAUDE.md`.
+- **Ekran kodu:** `ui.cpp` (bekleme, sonuç, tanımlama, bilgi), `ui_setup.cpp` (kurulum), `ui_admin.cpp` + `admin_glue.cpp`
+  (uzun basma, PIN, menü), `qr.cpp`, `ui_screens` (bekleme kalıcı, diğerleri kur/sil; enum sırası = z sırası), metinler
+  `ui_text*.h` (X-makro; yeni metinden sonra `build_fonts.ps1`), renkler `ui_palette.h`, `dev` vitrini `ui_showcase.cpp`.
+  Panele itme canvas'sız bölge (LVGL swap + `writeBytes`, B44).
 - **Panel düzeltmesi:** `board.cpp` Arduino_GFX init'inden sonra NV3041A 0x65=0x01 + üretici gamma yazar (dalgalanma, B41).
 - **Platform:** pioarduino `55.03.312-1` (Arduino-ESP32 3.3.12 / IDF 5.5.5), LVGL 9.5.0, Arduino_GFX 1.6.9,
   `links2004/WebSockets` 2.7.3 projede yamalı kopya (`firmware/cihaz/lib/WebSockets`, yamalar `PATCHES.md`). Fontlar: Barlow / Barlow Semi Condensed (OFL), `fonts/build_fonts.ps1` ile

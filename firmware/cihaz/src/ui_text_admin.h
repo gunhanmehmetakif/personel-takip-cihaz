@@ -15,6 +15,7 @@
   X(T_ADMIN_CLOSE, b600_15, "Kapat") \
   X(T_ADMIN_K_DEVICE, b400_13, "Cihaz") \
   X(T_ADMIN_K_VERSION, b400_13, "Sürüm") \
+  X(T_ADMIN_MAKER, b400_12, "Yapımcı: Mehmet Akif GÜNHAN") \
   X(T_ADMIN_K_IP, b400_13, "IP") \
   X(T_ADMIN_K_SIGNAL, b400_13, "Sinyal") \
   X(T_ADMIN_K_SERVER, b400_13, "Sunucu") \

@@ -656,6 +656,7 @@ static void build_menu(lv_obj_t *root)
     lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
     s_infoVal[i] = v;
   }
+  label(card, &lv_font_b400_12, pal::TEXT_MUTED, T_ADMIN_MAKER);
   fill_info();
   s_infoAt = millis();
 
