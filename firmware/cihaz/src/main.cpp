@@ -1,8 +1,9 @@
 /*******************************************************************************
- * Personel takip cihazi - step B: networking on top of the step A hardware.
+ * Personel takip cihazi - device firmware: card reader, local result from the staff list, offline queue,
+ * WebSocket session (docs/cihaz-api-sozlesmesi.md, v3).
  *
  *   PN532 (I2C) on P4:  GND, 3.3V, SDA IO17, SCL IO18      (Wire1, 0x24)
- *   DS3231 (0x68) on the same Wire1 bus
+ *   Clock: SNTP / server time only (no RTC chip is used)
  *   MAX98357A:          BCLK IO9 (P2), LRC IO14 (P2), DIN IO16 (P3), VIN 5V
  *   Touch (GT911):      Wire on IO8/IO4
  *   On-board NS4168:    IO2/IO41/IO42 parked LOW (else the amp hisses)
@@ -13,6 +14,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include "admin_glue.h"
+#include "attendance.h"
 #include "board.h"
 #include "cli.h"
 #include "net.h"
@@ -186,6 +188,7 @@ void setup()
 
   settings_load();
   roster_load();
+  att_begin();
   time_begin();
   queue_setup();
   session_begin(s_bootId, s_queueOk);
@@ -224,7 +227,6 @@ void loop()
       case NFC_EV_CARD: session_on_card(ev.card); break;
       case NFC_EV_REMOVED: session_on_card_removed(); break;
       case NFC_EV_STATUS: session_on_nfc_status(ev.found); break;
-      case NFC_EV_CLOCK: time_on_rtc(ev.rtcValid, ev.rtcSecs); break;
       }
     }
   }

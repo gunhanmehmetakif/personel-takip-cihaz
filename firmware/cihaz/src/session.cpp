@@ -2,7 +2,9 @@
 #include <Arduino.h>
 #include <cJSON.h>
 #include <esp_mac.h>
+#include "attendance.h"
 #include "board.h"
+#include "diag.h"
 #include "queue.h"
 #include "roster.h"
 #include "settings.h"
@@ -14,9 +16,15 @@
 #include "url.h"
 #include "version.h"
 
-#define LIVE_WAIT_MS 3000     // contract 2.6: no scanResult in 3 s -> "Kaydedildi"
+#define UNKNOWN_WAIT_MS 2000  // contract 2.6: unknown card, no scanResult in 2 s -> "Tanimsiz kart"
 #define RESEND_MS 5000        // drain: no scanResult in 5 s -> send the same record again
-#define REPORT_MS 60000
+#define REPORT_MS 900000      // contract 2.9: every 15 min
+#define REPORT_FIRST_MS 3000  // first report after welcome
+#define ROSTER_SYNC_MIN_MS 60000
+#define QUEUE_OLD_SEC (3u * 86400u)
+#define DIR_IN_BIT 1 // QueueRecord.flags bits 0-1: direction shown on screen (0 none, 1 in, 2 out)
+#define DIR_OUT_BIT 2
+#define DIR_MASK 3
 #define IDLE_AFTER_CARD_MS 2000
 #define ENROLL_WINDOW_S 60
 
@@ -39,11 +47,20 @@ static int s_lastBelowMin = -1;
 struct Inflight
 {
   bool active;
-  bool live; // a card is waiting on this answer
+  bool live; // an unknown card is waiting on this answer
   uint32_t boot, seq;
   uint32_t sentMs;
 };
 static Inflight s_in;
+
+// Enrollment scan: live only, never queued; answered by a scanResult with its own id.
+struct EnrollScan
+{
+  bool active;
+  char id[24];
+};
+static EnrollScan s_enrScan;
+static uint32_t s_seq; // scan sequence of this boot (queue records and enrollment scans)
 
 struct Enroll
 {
@@ -104,6 +121,8 @@ static void send_json(const char *type, const char *text, const char *summary)
 
 static void scan_id(char *out, size_t cap, uint32_t boot, uint32_t seq) { snprintf(out, cap, "%u-%06u", (unsigned)boot, (unsigned)seq); }
 
+#define UNKNOWN_SCREEN_MIN_MS 5000 // the "kimsin sen" clip lasts 4.87 s
+
 static void show(ResultKind kind, const char *name = "", const char *time = "", bool birthday = false)
 {
   ResultView v;
@@ -112,7 +131,9 @@ static void show(ResultKind kind, const char *name = "", const char *time = "", 
   v.birthday = birthday;
   snprintf(v.name, sizeof(v.name), "%s", name);
   snprintf(v.time, sizeof(v.time), "%s", time);
-  ui_show_result(v, (uint32_t)g_set.resultScreenSec * 1000u);
+  uint32_t ms = (uint32_t)g_set.resultScreenSec * 1000u;
+  if (kind == RES_UNKNOWN && ms < UNKNOWN_SCREEN_MIN_MS) ms = UNKNOWN_SCREEN_MIN_MS;
+  ui_show_result(v, ms);
 }
 
 static void apply_settings()
@@ -205,6 +226,7 @@ static void enroll_cancel_pressed()
 static void enroll_clear()
 {
   s_enr.active = false;
+  s_enrScan.active = false;
   ui_enroll_hide();
 }
 
@@ -321,33 +343,104 @@ static void send_hello()
     snprintf(devTime, sizeof(devTime), "\"%s\"", dt);
   }
   else snprintf(devTime, sizeof(devTime), "null");
+  char rosterVer[16] = "null";
+  if (roster_ready()) snprintf(rosterVer, sizeof(rosterVer), "%u", (unsigned)roster_version());
   char text[512];
   snprintf(text, sizeof(text),
-           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\",\"localRoster\"],"
-           "\"deviceTime\":%s,\"timeSynced\":%s,\"bootId\":%u,\"queueLength\":%u,\"stateVersion\":%u,"
+           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\",\"localResult\"],"
+           "\"deviceTime\":%s,\"bootId\":%u,\"queueLength\":%u,\"stateVersion\":%u,\"rosterVersion\":%s,"
            "\"rssi\":%d,\"localIp\":\"%s\"}}",
-           HW_MODEL, FW_VERSION, devTime, time_synced() ? "true" : "false", (unsigned)s_bootId,
-           (unsigned)(s_queueOk ? queue_unacked() : 0), (unsigned)g_set.stateVersion, ns.rssi, ns.ip);
+           HW_MODEL, FW_VERSION, devTime, (unsigned)s_bootId, (unsigned)(s_queueOk ? queue_unacked() : 0),
+           (unsigned)g_set.stateVersion, rosterVer, ns.rssi, ns.ip);
   char sum[96];
   snprintf(sum, sizeof(sum), "boot=%u kuyruk=%u surum=%u rssi=%d", (unsigned)s_bootId,
            (unsigned)(s_queueOk ? queue_unacked() : 0), (unsigned)g_set.stateVersion, ns.rssi);
   send_json("hello", text, sum);
 }
 
+// ISO string, or null when the time is unknown (0).
+static void add_iso(cJSON *obj, const char *key, uint32_t unixSecs)
+{
+  if (!unixSecs)
+  {
+    cJSON_AddNullToObject(obj, key);
+    return;
+  }
+  char iso[40];
+  time_iso_local(unixSecs, iso, sizeof(iso));
+  cJSON_AddStringToObject(obj, key, iso);
+}
+
+// Contract 2.9 status report.
 static void send_report()
 {
   NetStatus ns = net_status();
-  char text[300];
-  snprintf(text, sizeof(text),
-           "{\"t\":\"report\",\"d\":{\"rssi\":%d,\"freeHeap\":%u,\"freePsram\":%u,\"queueLength\":%u,"
-           "\"uptimeSec\":%u,\"nfcOk\":%s,\"fw\":\"%s\"}}",
-           ns.rssi, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(),
-           (unsigned)(s_queueOk ? queue_unacked() : 0), (unsigned)(millis() / 1000), s_nfcOk ? "true" : "false",
-           FW_VERSION);
+  uint32_t pending = s_queueOk ? queue_unacked() : 0;
+  QueueRecord head;
+  uint32_t oldest = s_queueOk && queue_peek(head) ? head.unixTime : 0;
+
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddStringToObject(root, "t", "report");
+  cJSON *d = cJSON_AddObjectToObject(root, "d");
+  cJSON_AddStringToObject(d, "fw", FW_VERSION);
+  cJSON_AddNumberToObject(d, "bootId", s_bootId);
+  cJSON_AddNumberToObject(d, "uptimeSec", millis() / 1000);
+  cJSON_AddStringToObject(d, "resetReason", diag_reset_reason());
+
+  cJSON *o = cJSON_AddObjectToObject(d, "roster");
+  if (roster_ready()) cJSON_AddNumberToObject(o, "version", roster_version());
+  else cJSON_AddNullToObject(o, "version");
+  cJSON_AddNumberToObject(o, "count", roster_count());
+  add_iso(o, "syncedAt", roster_synced_at());
+
+  o = cJSON_AddObjectToObject(d, "queue");
+  cJSON_AddNumberToObject(o, "pending", pending);
+  add_iso(o, "oldestAt", oldest);
+  cJSON_AddNumberToObject(o, "freeSlots", s_queueOk ? queue_sectors_free() * QUEUE_SLOTS_PER_SECTOR : 0);
+
+  o = cJSON_AddObjectToObject(d, "today");
+  cJSON_AddNumberToObject(o, "scans", att_today_scans());
+
+  o = cJSON_AddObjectToObject(d, "net");
+  cJSON_AddStringToObject(o, "ssid", g_set.ssid);
+  cJSON_AddNumberToObject(o, "rssi", ns.rssi);
+  cJSON_AddStringToObject(o, "localIp", ns.ip);
+  cJSON_AddNumberToObject(o, "wsReconnects", net_ws_reconnects());
+
+  o = cJSON_AddObjectToObject(d, "time");
+  cJSON_AddStringToObject(o, "source", time_source_code());
+  add_iso(o, "syncedAt", time_synced_at());
+
+  o = cJSON_AddObjectToObject(d, "hw");
+  cJSON_AddBoolToObject(o, "nfcOk", s_nfcOk);
+  cJSON_AddNumberToObject(o, "nfcResets", nfc_reset_count());
+  cJSON_AddNumberToObject(o, "freeHeap", ESP.getFreeHeap());
+  cJSON_AddNumberToObject(o, "minFreeHeap", diag_min_free_heap());
+  cJSON_AddNumberToObject(o, "freePsram", ESP.getFreePsram());
+
+  o = cJSON_AddObjectToObject(d, "config");
+  cJSON_AddNumberToObject(o, "brightness", g_set.brightness);
+  cJSON_AddNumberToObject(o, "volume", g_set.volume);
+
+  char *text = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (!text) return;
   char sum[96];
-  snprintf(sum, sizeof(sum), "rssi=%d heap=%u kuyruk=%u", ns.rssi, (unsigned)ESP.getFreeHeap(),
-           (unsigned)(s_queueOk ? queue_unacked() : 0));
+  snprintf(sum, sizeof(sum), "rssi=%d heap=%u kuyruk=%u", ns.rssi, (unsigned)ESP.getFreeHeap(), (unsigned)pending);
   send_json("report", text, sum);
+  cJSON_free(text);
+}
+
+static void send_roster_sync() { send_json("rosterSync", "{\"t\":\"rosterSync\",\"d\":{}}", ""); }
+
+// Result carried a record whose card the local list does not know: ask for the list, at most once a minute.
+static void request_roster_sync()
+{
+  static uint32_t last;
+  uint32_t now = millis();
+  if (last && now - last < ROSTER_SYNC_MIN_MS) return;
+  last = now;
+  send_roster_sync();
 }
 
 static void send_ack(const char *commandId, bool ok)
@@ -358,48 +451,90 @@ static void send_ack(const char *commandId, bool ok)
   send_json("ack", text, commandId);
 }
 
-// Builds the scan message for a queue record. False when the record has no time yet (same boot, clock unknown).
-static bool build_scan(const QueueRecord &r, bool queued, char *text, size_t cap, char *summary, size_t scap)
+static void rec_uid(const QueueRecord &r, char *out) // out: >= 2 * QUEUE_UID_MAX + 1 bytes
 {
-  char id[24], uid[24] = "";
-  scan_id(id, sizeof(id), r.bootId, r.seq);
-  for (uint8_t i = 0; i < r.uidLen && i < QUEUE_UID_MAX; i++) snprintf(uid + i * 2, 3, "%02X", r.uid[i]);
-
-  uint32_t t = r.unixTime;
-  bool unknown = false;
-  if (!t)
-  {
-    uint32_t now = time_unix();
-    if (r.bootId == s_bootId)
-    {
-      if (!now) return false; // contract 2.6: wait for a clock, then back-date by uptime
-      uint32_t ageS = (millis() - r.uptimeMs) / 1000;
-      t = now > ageS ? now - ageS : now;
-    }
-    else unknown = true; // clock was never acquired before that reboot
-  }
-  char at[40];
-  if (unknown) snprintf(at, sizeof(at), "null");
-  else
-  {
-    char iso[32];
-    time_iso_local(t, iso, sizeof(iso));
-    snprintf(at, sizeof(at), "\"%s\"", iso);
-  }
-  snprintf(text, cap,
-           "{\"t\":\"scan\",\"d\":{\"scanId\":\"%s\",\"uid\":\"%s\",\"scannedAt\":%s,\"bootId\":%u,\"uptimeMs\":%u,"
-           "\"queued\":%s%s}}",
-           id, uid, at, (unsigned)r.bootId, (unsigned)r.uptimeMs, queued ? "true" : "false",
-           unknown ? ",\"timeUnknown\":true" : "");
-  snprintf(summary, scap, "%s uid=%s queued=%s%s", id, uid, queued ? "true" : "false", unknown ? " timeUnknown" : "");
-  return true;
+  out[0] = 0;
+  for (uint8_t i = 0; i < r.uidLen && i < QUEUE_UID_MAX; i++) snprintf(out + i * 2, 3, "%02X", r.uid[i]);
 }
 
-// ---- scan flow (PRD 6.4: write first, then send) -----------------------------------------
+// Builds the scan message (contract 2.6). flags carries the direction shown on screen (DIR_*_BIT).
+static void build_scan(uint32_t boot, uint32_t seq, const char *uid, uint32_t unixTime, bool queued, uint8_t flags,
+                       char *text, size_t cap, char *summary, size_t scap)
+{
+  char id[24], iso[40];
+  scan_id(id, sizeof(id), boot, seq);
+  time_iso_local(unixTime, iso, sizeof(iso));
+  uint8_t dir = flags & DIR_MASK;
+  snprintf(text, cap,
+           "{\"t\":\"scan\",\"d\":{\"scanId\":\"%s\",\"uid\":\"%s\",\"scannedAt\":\"%s\",\"bootId\":%u,\"queued\":%s,"
+           "\"shownDirection\":%s}}",
+           id, uid, iso, (unsigned)boot, queued ? "true" : "false",
+           dir == DIR_IN_BIT ? "\"in\"" : (dir == DIR_OUT_BIT ? "\"out\"" : "null"));
+  snprintf(summary, scap, "%s uid=%s queued=%s", id, uid, queued ? "true" : "false");
+}
+
+// ---- results on screen (scanResult, local decision and checkin share these) ------------------------
+
+static void show_movement(bool in, const char *name, uint32_t atUnix, bool birthday)
+{
+  char tm[8];
+  hhmm(atUnix, tm, sizeof(tm));
+  show(in ? RES_IN : RES_OUT, name, tm, birthday);
+  tone_play(in ? (birthday ? TONE_BIRTHDAY : TONE_IN) : TONE_OUT);
+}
+
+static void show_unknown()
+{
+  show(RES_UNKNOWN);
+  tone_play(TONE_UNKNOWN);
+}
+
+static void show_inactive(const char *name)
+{
+  show(RES_INACTIVE, name);
+  tone_play(TONE_ERR);
+}
+
+// ---- scan flow (PRD 6.4: write first, then show, then send) ------------------------------------------
 
 static bool link_ready() { return s_wsUp && s_welcomed; }
 
 bool session_link_ready() { return link_ready(); }
+
+// Writes the card to the queue. False (error screen already up) when it could not be written.
+static bool queue_card(const NfcCard &card, uint32_t now, uint8_t flags, QueueRecord &r)
+{
+  memset(&r, 0, sizeof(r));
+  r.bootId = s_bootId;
+  r.seq = ++s_seq;
+  r.uptimeMs = card.atMs;
+  r.uidLen = card.uidLen;
+  memcpy(r.uid, card.uid, card.uidLen);
+  r.unixTime = now;
+  r.flags = flags;
+
+  uint32_t t0 = micros();
+  QueueResult res = queue_append(r);
+  uint32_t us = micros() - t0;
+  if (res != Q_OK) s_seq--;
+  Serial.printf("kart: uid=%s sira=%u-%06u ekleme=%u us sonuc=%d bekleyen=%u\n", card.uidHex, (unsigned)r.bootId,
+                (unsigned)r.seq, (unsigned)us, (int)res, (unsigned)queue_unacked());
+  if (res == Q_OK) return true;
+  show(res == Q_FULL ? RES_QUEUE_FULL : RES_QUEUE_ERROR);
+  return false;
+}
+
+// Enrollment: live scan, not queued; the screen follows the scanResult (contract 2.5).
+static void enroll_scan(const NfcCard &card, uint32_t now)
+{
+  if (!link_ready() || s_enrScan.active) return;
+  uint32_t seq = ++s_seq;
+  scan_id(s_enrScan.id, sizeof(s_enrScan.id), s_bootId, seq);
+  s_enrScan.active = true;
+  char text[320], sum[96];
+  build_scan(s_bootId, seq, card.uidHex, now, false, 0, text, sizeof(text), sum, sizeof(sum));
+  send_json("scan", text, sum);
+}
 
 void session_on_card(const NfcCard &card)
 {
@@ -418,6 +553,24 @@ void session_on_card(const NfcCard &card)
     show(RES_UNPAIRED);
     return;
   }
+  uint32_t now = time_unix();
+  if (!time_synced() || !now)
+  {
+    Serial.printf("kart: uid=%s saat bilinmiyor, kuyruga yazilmadi\n", card.uidHex);
+    show(net_status().wifiUp ? RES_NO_TIME : RES_NO_TIME_WIFI);
+    return;
+  }
+  if (s_enr.active)
+  {
+    enroll_scan(card, now);
+    return;
+  }
+  if (!roster_ready())
+  {
+    Serial.printf("kart: uid=%s liste yok, kuyruga yazilmadi\n", card.uidHex);
+    show(RES_NO_ROSTER);
+    return;
+  }
   if (!s_queueOk)
   {
     show(RES_QUEUE_ERROR);
@@ -425,45 +578,71 @@ void session_on_card(const NfcCard &card)
   }
 
   QueueRecord r;
-  memset(&r, 0, sizeof(r));
-  static uint32_t seq;
-  r.bootId = s_bootId;
-  r.seq = ++seq;
-  r.uptimeMs = card.atMs;
-  r.uidLen = card.uidLen;
-  memcpy(r.uid, card.uid, card.uidLen);
-  r.unixTime = time_unix(); // UTC, 0 while no clock source is known
-
-  uint32_t t0 = micros();
-  QueueResult res = queue_append(r);
-  uint32_t us = micros() - t0;
-  if (res != Q_OK) seq--;
-  Serial.printf("kart: uid=%s sira=%u-%06u zaman=%s ekleme=%u us sonuc=%d bekleyen=%u\n", card.uidHex,
-                (unsigned)r.bootId, (unsigned)r.seq, r.unixTime ? "var" : "yok", (unsigned)us, (int)res,
-                (unsigned)queue_unacked());
-  if (res != Q_OK)
+  const RosterPerson *p = roster_by_uid(card.uidHex);
+  if (p && p->active)
   {
-    show(res == Q_FULL ? RES_QUEUE_FULL : RES_QUEUE_ERROR);
+    AttView v = att_decide(*p, now);
+    if (v.duplicate)
+    {
+      Serial.printf("kart: uid=%s 60 sn icinde tekrar, kuyruga yazilmadi\n", card.uidHex);
+      show_movement(v.in, p->name, now, false);
+      return;
+    }
+    if (!queue_card(card, now, v.in ? DIR_IN_BIT : DIR_OUT_BIT, r)) return;
+    att_commit(*p, now, v);
+    show_movement(v.in, p->name, now, v.birthday);
     return;
   }
-
-  // Only a lone record may be answered live: acks are strictly oldest-first, so with a backlog
-  // the drain has to deliver the older ones before this one.
+  if (!queue_card(card, now, 0, r)) return;
+  att_note_other_scan(now);
+  if (p)
+  {
+    show_inactive(p->name);
+    return;
+  }
+  // Unknown card: the list may be stale. Only a lone record may be answered live: acks are strictly
+  // oldest-first, so with a backlog the drain has to deliver the older ones before this one.
   if (link_ready() && queue_unacked() == 1 && !s_in.active)
   {
     char text[320], sum[96];
-    if (build_scan(r, false, text, sizeof(text), sum, sizeof(sum)))
-    {
-      s_in = {true, true, r.bootId, r.seq, millis()};
-      send_json("scan", text, sum);
-      return; // the result (or the 3 s timeout) decides what the screen shows
-    }
+    build_scan(r.bootId, r.seq, card.uidHex, now, true, 0, text, sizeof(text), sum, sizeof(sum));
+    s_in = {true, true, r.bootId, r.seq, millis()};
+    send_json("scan", text, sum);
+    return; // the result (or the 2 s timeout) decides what the screen shows
   }
-  show(RES_SAVED);
+  show_unknown();
 }
 
 void session_on_card_removed() { s_cardPresent = false; }
 void session_on_nfc_status(bool found) { s_nfcOk = found; }
+
+// Answer to the unknown card that is waiting on the screen.
+static void show_live_result(const cJSON *d, const char *status)
+{
+  const char *staff = jstr(d, "staffName");
+  const char *dir = jstr(d, "direction");
+  if (strcmp(status, "recorded") == 0 || strcmp(status, "duplicate") == 0)
+  {
+    const char *ra = jstr(d, "recordedAt");
+    show_movement(!(dir && strcmp(dir, "out") == 0), staff ? staff : "", ra ? iso_to_unix(ra) : 0, false);
+  }
+  else if (strcmp(status, "inactiveStaff") == 0) show_inactive(staff ? staff : "");
+  else show_unknown();
+}
+
+// Answer to the enrollment scan (contract 2.5): the existing enrollment screens.
+static void show_enroll_result(const cJSON *d, const char *status)
+{
+  const char *staff = jstr(d, "staffName");
+  if (strcmp(status, "enrolled") == 0) show(RES_ENROLLED, staff ? staff : "");
+  else if (strcmp(status, "enrollConflict") == 0)
+  {
+    const char *other = jstr(d, "otherStaffName");
+    show(RES_CONFLICT, other ? other : "");
+    tone_play(TONE_ERR);
+  }
+  // anything else ("rejected", newer statuses): nothing on screen
+}
 
 static void on_scan_result(const cJSON *d)
 {
@@ -474,6 +653,13 @@ static void on_scan_result(const cJSON *d)
   const char *dir = jstr(d, "direction");
   Serial.printf("ws << scanResult %s %s%s%s%s%s\n", sid, status, staff ? " " : "", staff ? staff : "", dir ? " " : "",
                 dir ? dir : "");
+
+  if (s_enrScan.active && strcmp(s_enrScan.id, sid) == 0)
+  {
+    s_enrScan.active = false;
+    show_enroll_result(d, status);
+    return;
+  }
 
   // The head of the queue is the only record that may be acked.
   QueueRecord head;
@@ -493,41 +679,19 @@ static void on_scan_result(const cJSON *d)
   if (s_in.active && s_in.boot == head.bootId && s_in.seq == head.seq) s_in.active = false;
   int acked = queue_ack(1, nullptr);
   if (acked != 1) Serial.printf("kuyruk: ack hatasi (%d)\n", acked);
-  if (!wasLive) return; // drained results are never shown
 
-  if (strcmp(status, "recorded") == 0 || strcmp(status, "duplicate") == 0)
-  {
-    char tm[8];
-    const char *ra = jstr(d, "recordedAt");
-    hhmm(ra ? iso_to_unix(ra) : 0, tm, sizeof(tm));
-    bool out = dir && strcmp(dir, "out") == 0;
-    // Birthday greeting: display only, entries ("in") of a fresh "recorded" result, once per person per day.
-    const char *sidStaff = jstr(d, "staffId");
-    bool bday = dir && strcmp(dir, "in") == 0 && strcmp(status, "recorded") == 0 && sidStaff && roster_birthday_claim(sidStaff);
-    show(out ? RES_OUT : RES_IN, staff ? staff : "", tm, bday);
-    tone_play(out ? TONE_OUT : (bday ? TONE_BIRTHDAY : TONE_IN));
-  }
-  else if (strcmp(status, "unknownCard") == 0)
-  {
-    show(RES_UNKNOWN);
-    tone_play(TONE_ERR);
-  }
-  else if (strcmp(status, "inactiveStaff") == 0)
-  {
-    show(RES_INACTIVE, staff ? staff : "");
-    tone_play(TONE_ERR);
-  }
-  else if (strcmp(status, "enrolled") == 0)
-  {
-    show(RES_ENROLLED, staff ? staff : "");
-  }
-  else if (strcmp(status, "enrollConflict") == 0)
-  {
-    const char *other = jstr(d, "otherStaffName");
-    show(RES_CONFLICT, other ? other : "");
-    tone_play(TONE_ERR);
-  }
-  // "rejected" and anything newer: acked above, nothing on screen (contract 2.6)
+  // Day count: the answer settles this record for its person (a result without staffId: the active person the
+  // local list holds for this card, whose pending count the write raised).
+  char uid[2 * QUEUE_UID_MAX + 1];
+  rec_uid(head, uid);
+  const RosterPerson *known = roster_by_uid(uid);
+  const char *staffId = jstr(d, "staffId");
+  if (!staffId && known && known->active) staffId = known->id;
+  att_on_scan_result(staffId, head.unixTime, cJSON_GetObjectItemCaseSensitive(d, "today"));
+
+  bool moved = strcmp(status, "recorded") == 0 || strcmp(status, "duplicate") == 0;
+  if (moved && !known) request_roster_sync();
+  if (wasLive) show_live_result(d, status);
 }
 
 static void drain_tick()
@@ -543,8 +707,16 @@ static void drain_tick()
   if (now - s_lastCardMs < 1000) return;
   QueueRecord r;
   if (!queue_peek(r)) return;
-  char text[320], sum[96];
-  if (!build_scan(r, true, text, sizeof(text), sum, sizeof(sum))) return; // no clock yet
+  if (!r.unixTime)
+  {
+    // Left by an older firmware without a time: cannot be sent (contract 2.6).
+    queue_ack(1, nullptr);
+    Serial.printf("kuyruk: saatsiz eski kayit %u-%06u atildi\n", (unsigned)r.bootId, (unsigned)r.seq);
+    return;
+  }
+  char uid[2 * QUEUE_UID_MAX + 1], text[320], sum[96];
+  rec_uid(r, uid);
+  build_scan(r.bootId, r.seq, uid, r.unixTime, true, r.flags, text, sizeof(text), sum, sizeof(sum));
   s_in = {true, false, r.bootId, r.seq, now};
   send_json("scan", text, sum);
 }
@@ -574,6 +746,12 @@ static void on_command(const cJSON *d)
     send_ack(id, true);
     s_unpairAt = millis() + 400;
   }
+  else if (strcmp(name, "report") == 0)
+  {
+    send_ack(id, true);
+    send_report();
+    s_nextReport = millis() + REPORT_MS;
+  }
   else
   {
     send_ack(id, false); // otaUpdate (C5) and anything newer
@@ -587,38 +765,36 @@ static void on_checkin(const cJSON *d)
   const char *at = jstr(d, "at");
   const char *src = jstr(d, "source");
   Serial.printf("ws << checkin %s %s %s\n", name ? name : "?", dir ? dir : "?", src ? src : "?");
-  char tm[8];
-  hhmm(at ? iso_to_unix(at) : 0, tm, sizeof(tm));
-  bool out = dir && strcmp(dir, "out") == 0;
-  const char *sidStaff = jstr(d, "staffId");
-  bool bday = dir && strcmp(dir, "in") == 0 && sidStaff && roster_birthday_claim(sidStaff);
-  show(out ? RES_OUT : RES_IN, name ? name : "", tm, bday);
-  tone_play(out ? TONE_OUT : (bday ? TONE_BIRTHDAY : TONE_IN));
+  bool in = !(dir && strcmp(dir, "out") == 0);
+  uint32_t atUnix = at ? iso_to_unix(at) : 0;
+  bool bday = att_on_checkin(jstr(d, "staffId"), in, atUnix, cJSON_GetObjectItemCaseSensitive(d, "today"));
+  show_movement(in, name ? name : "", atUnix, bday);
 }
 
 static void on_roster(const char *type, const cJSON *d)
 {
   RosterResult result = !cJSON_IsObject(d) ? ROSTER_INVALID
-                        : strcmp(type, "rosterSnapshot") == 0 ? roster_snapshot(d) : roster_delta(d);
+                        : strcmp(type, "rosterSnapshot") == 0 ? roster_snapshot_part(d) : roster_delta(d);
   const cJSON *v = cJSON_IsObject(d) ? cJSON_GetObjectItemCaseSensitive(d, "version") : nullptr;
   char version[16];
   if (cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= 4294967295.0 &&
       v->valuedouble == (double)(uint32_t)v->valuedouble)
     snprintf(version, sizeof(version), "%u", (unsigned)(uint32_t)v->valuedouble);
   else snprintf(version, sizeof(version), "?");
-  const char *outcome = result == ROSTER_OK ? "ok" : result == ROSTER_OLD ? "old"
+  const char *outcome = result == ROSTER_OK ? "ok" : result == ROSTER_PARTIAL ? "partial" : result == ROSTER_OLD ? "old"
                         : result == ROSTER_SYNC ? "sync" : result == ROSTER_INVALID ? "invalid" : "storeError";
   Serial.printf("ws << %s v%s %u kisi %s\n", type, version, (unsigned)roster_count(), outcome);
   if (result == ROSTER_OK) s_rosterIssue = false;
-  else if (result == ROSTER_SYNC) send_json("rosterSync", "{\"t\":\"rosterSync\",\"d\":{}}", "");
+  else if (result == ROSTER_SYNC) send_roster_sync();
   else if (result == ROSTER_INVALID || result == ROSTER_STORE_ERROR)
   {
     s_rosterIssue = true;
-    const char *message = result == ROSTER_INVALID ? "Invalid roster data" : "Roster storage failed";
-    char reply[128];
+    char message[96], reply[192];
+    jesc(message, sizeof(message), roster_last_error());
     snprintf(reply, sizeof(reply), "{\"t\":\"rosterError\",\"d\":{\"code\":\"invalidRoster\",\"message\":\"%s\"}}", message);
     send_json("rosterError", reply, outcome);
   }
+  // ROSTER_PARTIAL: more parts to come; ROSTER_OLD: ignored
 }
 
 static void on_text(const char *text)
@@ -650,13 +826,14 @@ static void on_text(const char *text)
     s_welcomed = true;
     s_protoBlocked = false; // a welcome proves the protocol is accepted
     refresh_fw_flags();
-    s_nextReport = millis() + REPORT_MS;
+    s_nextReport = millis() + REPORT_FIRST_MS;
     ui_set_device_name(g_set.displayName[0] ? g_set.displayName : g_set.deviceName);
   }
   else if (strcmp(t, "state") == 0)
   {
     apply_state(d);
   }
+  else if (strcmp(t, "dayState") == 0) att_on_day_state(d);
   else if (strcmp(t, "scanResult") == 0) on_scan_result(d);
   else if (strcmp(t, "checkin") == 0) on_checkin(d);
   else if (strcmp(t, "command") == 0) on_command(d);
@@ -819,7 +996,8 @@ void session_on_net(NetEvent &ev)
     s_wsUp = s_welcomed = false;
     s_in.active = false;
     if (s_enr.active) enroll_clear();
-    if (wasLive) show(RES_SAVED);
+    s_enrScan.active = false;
+    if (wasLive) show_unknown();
     Serial.printf("ws: kopuk (neden=%d http=%u oturum=%u ms)\n", ev.v, (unsigned)ev.aux, (unsigned)ev.ms);
     if (ev.v == WD_UNAUTHORIZED)
     {
@@ -854,6 +1032,23 @@ void session_on_net(NetEvent &ev)
 
 // ---- periodic work -------------------------------------------------------------------------
 
+// Whole days the oldest unsent record has waited, 0 when under 3 days (or none / no time). Checked every 5 s.
+static unsigned queue_old_days()
+{
+  static uint32_t last;
+  static unsigned days;
+  uint32_t ms = millis();
+  if (last && ms - last < 5000) return days;
+  last = ms;
+  days = 0;
+  QueueRecord head;
+  uint32_t now = time_unix();
+  if (s_queueOk && now && queue_unacked() && queue_peek(head) && head.unixTime && now > head.unixTime &&
+      now - head.unixTime >= QUEUE_OLD_SEC)
+    days = (now - head.unixTime) / 86400u;
+  return days;
+}
+
 static void update_screen()
 {
   static uint32_t last;
@@ -873,7 +1068,15 @@ static void update_screen()
   if (s_revoked) ui_set_notice(NOTICE_ERROR, T_NOTICE_REVOKED);
   else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, T_NOTICE_NO_WIFI);
   else if (!g_set.paired) ui_set_notice(NOTICE_WARN, s_pairing ? T_NOTICE_PAIRING : T_NOTICE_UNPAIRED);
+  else if (!time_synced()) ui_set_notice(NOTICE_WARN, T_NOTICE_TIME);
+  else if (!roster_ready()) ui_set_notice(NOTICE_WARN, T_NOTICE_ROSTER_WAIT);
   else if (s_rosterIssue) ui_set_notice(NOTICE_ERROR, T_NOTICE_ROSTER);
+  else if (unsigned days = queue_old_days())
+  {
+    char buf[48];
+    snprintf(buf, sizeof(buf), T_NOTICE_QUEUE_OLD_FMT, days);
+    ui_set_notice(NOTICE_WARN, buf);
+  }
   else ui_set_notice(NOTICE_IDLE, T_NOTICE_IDLE);
 
   if (s_enr.active)
@@ -888,15 +1091,23 @@ void session_tick()
 {
   uint32_t now = millis();
 
-  if (s_in.active && s_in.live && now - s_in.sentMs >= LIVE_WAIT_MS)
+  if (s_in.active && s_in.live && now - s_in.sentMs >= UNKNOWN_WAIT_MS)
   {
     s_in.live = false; // a late answer still acks the record, it just is not shown any more
-    Serial.println("kart: 3 sn icinde sonuc gelmedi, 'Kaydedildi'");
-    show(RES_SAVED);
+    Serial.println("kart: 2 sn icinde sonuc gelmedi, tanimsiz kart");
+    show_unknown();
   }
   drain_tick();
 
-  if (s_welcomed && now >= s_nextReport)
+  static uint32_t lastSecond;
+  if (now - lastSecond >= 1000)
+  {
+    lastSecond = now;
+    att_tick(time_unix());
+  }
+  if (roster_tick(now) && link_ready()) send_roster_sync();
+
+  if (s_welcomed && (int32_t)(now - s_nextReport) >= 0)
   {
     s_nextReport = now + REPORT_MS;
     send_report();
@@ -959,4 +1170,7 @@ void session_print_status()
                 time_source_name(), time_synced() ? "evet" : "hayir", (unsigned)(s_queueOk ? queue_unacked() : 0),
                 (unsigned)s_bootId, s_nfcOk ? "ok" : "yok", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getFreePsram(), FW_VERSION);
+  Serial.printf("durum: liste=%s surum=%u kisi=%u bugunOkutma=%u acilistanBeriYenidenBaglanma=%u\n",
+                roster_ready() ? "hazir" : "yok", (unsigned)roster_version(), (unsigned)roster_count(),
+                (unsigned)att_today_scans(), (unsigned)net_ws_reconnects());
 }

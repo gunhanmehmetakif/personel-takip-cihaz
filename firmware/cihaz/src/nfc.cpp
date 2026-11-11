@@ -17,13 +17,8 @@ static QueueHandle_t s_events;
 static NfcEvent s_ev; // task-owned scratch, too big for the stack
 static NfcCard &card = s_ev.card;
 
-struct Req
-{
-  DateTime dt;
-};
-static QueueHandle_t s_req;
-static uint32_t s_lastClock;
 static int s_fails;
+static volatile uint32_t s_resets; // PN532 lost and set up again (written by the nfc task only)
 
 struct Target
 {
@@ -182,7 +177,7 @@ static void scanBus(char *out, size_t cap)
   out[0] = 0;
   size_t o = 0;
   int n = 0;
-  static const uint8_t addrs[] = {0x24, 0x57, 0x68}; // PN532, 24C32, DS3231
+  static const uint8_t addrs[] = {0x24}; // PN532
   for (uint8_t a : addrs)
   {
     Wire1.beginTransmission(a);
@@ -193,47 +188,6 @@ static void scanBus(char *out, size_t cap)
     }
   }
   if (!n) snprintf(out, cap, "(bos)");
-}
-
-static bool s_rtcValid; // from the last once-a-second poll
-
-// Fills the CLOCK fields of s_ev from one DS3231 read.
-static RtcSnap pollRtc()
-{
-  RtcSnap s;
-  bool ok = rtc_snapshot(s);
-  s_ev.rtcFound = ok;
-  s_ev.rtcOsf = ok && s.osf;
-  s_ev.rtcValid = ok && !s.osf && s.timeOk;
-  s_ev.rtcSecs = s_ev.rtcValid ? rtc_to_secs(s.dt) : 0;
-  s_ev.rtcTemp = s.tempCenti;
-  s_rtcValid = s_ev.rtcValid;
-  return s;
-}
-
-static void handleRequest(const Req &rq)
-{
-  if (rtc_set(rq.dt))
-    Serial.printf("rtc: ayarlandi %04u-%02u-%02u %02u:%02u:%02u\n", (unsigned)rq.dt.year, (unsigned)rq.dt.month,
-                  (unsigned)rq.dt.day, (unsigned)rq.dt.hour, (unsigned)rq.dt.minute, (unsigned)rq.dt.second);
-  else Serial.println("rtc: HATA saat yazilamadi (DS3231 yok?)");
-  pollRtc();
-  post(NFC_EV_CLOCK);
-  s_lastClock = millis();
-}
-
-// Requests and the once-a-second clock poll run between PN532 polls.
-static void service()
-{
-  Req rq;
-  while (xQueueReceive(s_req, &rq, 0) == pdTRUE) handleRequest(rq);
-  uint32_t now = millis();
-  if (now - s_lastClock >= 1000)
-  {
-    s_lastClock = now;
-    pollRtc();
-    post(NFC_EV_CLOCK);
-  }
 }
 
 static bool bringUp()
@@ -278,13 +232,6 @@ static void onCard(const Target &t, uint32_t now, uint32_t seq)
   card.sak = t.sak;
   card.randomUid = t.uidLen == 4 && t.uid[0] == 0x08; // PRD 6.4.1
   for (uint8_t i = 0; i < t.uidLen; i++) snprintf(card.uidHex + i * 2, 3, "%02X", t.uid[i]);
-
-  RtcSnap snap;
-  if (s_rtcValid && rtc_snapshot(snap) && snap.timeOk && !snap.osf)
-  {
-    card.hasTime = true;
-    card.rtcSecs = rtc_to_secs(snap.dt);
-  }
   tone_play(card.randomUid ? TONE_ERR : TONE_READ);
   Serial.printf("nfc: kart #%u uid=%s sak=%02X atqa=%02X%02X%s\n", (unsigned)seq, card.uidHex, card.sak,
                 card.atqa[0], card.atqa[1], card.randomUid ? " (rastgele uid)" : "");
@@ -310,7 +257,6 @@ static void nfc_task(void *)
 
   for (;;)
   {
-    service();
     if (!up)
     {
       up = bringUp();
@@ -327,11 +273,7 @@ static void nfc_task(void *)
       {
         recoverBus();
         uint32_t waitMs = quickTries++ < QUICK_RETRIES ? 200 : RETRY_MS;
-        for (uint32_t i = 0; i < waitMs / 100; i++) // keep the clock and requests alive meanwhile
-        {
-          vTaskDelay(pdMS_TO_TICKS(100));
-          service();
-        }
+        vTaskDelay(pdMS_TO_TICKS(waitMs));
         continue;
       }
       quickTries = 0;
@@ -345,6 +287,7 @@ static void nfc_task(void *)
     {
       up = false;
       present = false;
+      s_resets++;
       s_ev.found = false;
       s_ev.fw[0] = 0;
       snprintf(s_ev.scan, sizeof(s_ev.scan), "Wire1: ?");
@@ -391,15 +334,10 @@ static void nfc_task(void *)
   }
 }
 
-bool nfc_request_settime(const DateTime &dt)
-{
-  Req rq = {dt};
-  return s_req && xQueueSend(s_req, &rq, 0) == pdTRUE;
-}
+uint32_t nfc_reset_count() { return s_resets; }
 
 void nfc_start(QueueHandle_t events)
 {
   s_events = events;
-  s_req = xQueueCreate(4, sizeof(Req));
   xTaskCreatePinnedToCore(nfc_task, "nfc", 8192, NULL, 2, NULL, 0);
 }

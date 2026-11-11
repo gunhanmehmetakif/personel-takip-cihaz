@@ -897,11 +897,6 @@ static void result_build(lv_obj_t *root, const ResultView &v)
     person = true;
     if (v.time[0]) snprintf(subBuf, sizeof(subBuf), T_RESULT_OUT_SUB_FMT, v.time);
     break;
-  case RES_SAVED:
-    r = {pal::SAVED_BG, pal::SAVED_BAR, pal::ON_COLOR, pal::SAVED_ICON_BG, pal::ON_COLOR, pal::SAVED_SUB_TEXT, &img_inbox_36, 70, 70,
-         &lv_font_sc700_66, T_RESULT_SAVED, T_RESULT_SAVED_HEAD, T_RESULT_SAVED_NOTE};
-    if (v.time[0]) snprintf(subBuf, sizeof(subBuf), T_RESULT_SAVED_TIME_FMT, v.time);
-    break;
   case RES_INACTIVE:
     r.icon = &img_user_x_36;
     r.title = T_RESULT_INACTIVE;
@@ -937,6 +932,10 @@ static void result_build(lv_obj_t *root, const ResultView &v)
          &img_warning_36, 62, 62, &lv_font_sc700_40, T_RESULT_NO_TIME,
          v.kind == RES_NO_TIME_WIFI ? T_RESULT_NO_TIME_WIFI_HEAD : T_RESULT_NO_TIME_HEAD,
          v.kind == RES_NO_TIME_WIFI ? T_RESULT_NO_TIME_WIFI_NOTE : T_RESULT_NO_TIME_NOTE};
+    break;
+  case RES_NO_ROSTER:
+    r = {pal::DEVICE_WARN_BG, pal::DEVICE_WARN_BAR, pal::ON_COLOR, pal::DEVICE_WARN_ICON_BG, pal::ON_COLOR, pal::DEVICE_WARN_SUB_TEXT,
+         &img_warning_36, 62, 62, &lv_font_sc700_40, T_RESULT_NO_ROSTER, T_RESULT_NO_ROSTER_HEAD, T_RESULT_NO_ROSTER_NOTE};
     break;
   default: break; // RES_UNKNOWN keeps the defaults; ENROLLED / CONFLICT never get here
   }
@@ -1623,6 +1622,18 @@ void ui_demo(const char *what)
     snprintf(v.time, sizeof(v.time), "%s", "09:00");
     v.birthday = true;
     ui_show_result(v, BDAY_TOTAL_MS);
+  }
+  else if (strcmp(what, "listebekleniyor") == 0)
+  {
+    ResultView v = {};
+    v.kind = RES_NO_ROSTER;
+    ui_show_result(v, 6000);
+  }
+  else if (strcmp(what, "kayiteski") == 0)
+  {
+    char buf[48];
+    snprintf(buf, sizeof(buf), T_NOTICE_QUEUE_OLD_FMT, 3u);
+    ui_set_notice(NOTICE_WARN, buf);
   }
   else if (strcmp(what, "normal") == 0)
   {

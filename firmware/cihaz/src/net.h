@@ -58,6 +58,8 @@ struct NetStatus
 
 void net_begin(QueueHandle_t events);
 NetStatus net_status();
+// WebSocket reconnects since boot (connects after the first one); any core.
+uint32_t net_ws_reconnects();
 
 bool net_wifi(const char *ssid, const char *pass); // empty ssid = disconnect
 // Setup flow: a connection attempt that reports back (NE_WIFI_TRY). On failure the radio is left disconnected

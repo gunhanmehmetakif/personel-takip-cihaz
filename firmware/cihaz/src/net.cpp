@@ -51,11 +51,21 @@ static void setStatus(bool wifiUp, int rssi, const char *ip, bool wsUp)
   portEXIT_CRITICAL(&s_mux);
 }
 
+static uint32_t s_wsConnects; // WStype_CONNECTED count of the main session since boot (under s_mux)
+
 static void setWsUp(bool up)
 {
   portENTER_CRITICAL(&s_mux);
   s_status.wsUp = up;
   portEXIT_CRITICAL(&s_mux);
+}
+
+uint32_t net_ws_reconnects()
+{
+  portENTER_CRITICAL(&s_mux);
+  uint32_t n = s_wsConnects > 0 ? s_wsConnects - 1 : 0;
+  portEXIT_CRITICAL(&s_mux);
+  return n;
 }
 
 // ---- scan results (filled by the net task, copied out by the main loop) ----------
@@ -193,6 +203,9 @@ static void onWsEvent(WStype_t type, uint8_t *payload, size_t length)
     S.up = true;
     S.upSince = millis();
     s_wifiLostFlag = false;
+    portENTER_CRITICAL(&s_mux);
+    s_wsConnects++;
+    portEXIT_CRITICAL(&s_mux);
     setWsUp(true);
     post(NE_WS_UP);
     break;

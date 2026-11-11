@@ -86,6 +86,9 @@ export function createApp(opts = {}) {
         lastHello: dev.lastHello,
         lastReport: dev.lastReport,
         lastSeen: dev.lastSeen,
+        localResult: !!conn?.localResult,
+        rosterVersion: core.data.rosterVersion,
+        warnings: core.deviceWarnings(),
         state: core.publicState(),
       } : null,
       faults,
@@ -107,10 +110,22 @@ export function createApp(opts = {}) {
   core.on('change', scheduleBroadcast);
   core.on('state', () => { if (conn?.hello) sendTo(conn, 'state', core.publicState()); });
   core.on('roster', (delta) => {
-    if (!conn?.localRoster) return;
+    if (!conn?.localResult) return;
+    // a delta that does not fit one message is replaced by the full list (§2.11)
     if (Buffer.byteLength(JSON.stringify({ t: 'rosterDelta', d: delta }), 'utf8') <= MAX_FRAME) sendTo(conn, 'rosterDelta', delta);
     else sendRosterSnapshot(conn);
   });
+  // dayState is coalesced and sent after the current handler finishes, so a scanResult goes out first
+  let dayStatePending = false;
+  core.on('dayState', () => {
+    if (dayStatePending) return;
+    dayStatePending = true;
+    queueMicrotask(() => {
+      dayStatePending = false;
+      if (conn?.hello && conn.localResult) sendDayState(conn);
+    });
+  });
+  core.on('mismatch', (e) => log('sys', 'mismatch', `yön uyuşmazlığı: scanId ${e.scanId}, cihaz ${e.shownDirection}, sunucu ${e.direction}`));
   core.on('reset', () => {
     pairAttempts.clear();
     commands.length = 0;
@@ -126,14 +141,17 @@ export function createApp(opts = {}) {
     c.ws.send(text);
   }
 
+  /** Full roster in parts (§2.11); an invalid / oversized stored roster is never truncated. */
   function sendRosterSnapshot(c) {
-    if (!c?.localRoster) return;
-    const roster = core.rosterSnapshot();
-    const error = core.validateRoster(roster.staff, roster.version);
-    if (error || Buffer.byteLength(JSON.stringify({ t: 'rosterSnapshot', d: roster }), 'utf8') > MAX_FRAME) {
-      return sendTo(c, 'rosterError', { code: 'invalidRoster', message: error ?? 'Personel mesajı 4096 baytı aşıyor' });
-    }
-    sendTo(c, 'rosterSnapshot', roster);
+    if (!c?.localResult) return;
+    const { version, staff } = core.rosterSnapshot();
+    const error = core.validateRoster(staff, version);
+    if (error) return sendTo(c, 'rosterError', { code: 'invalidRoster', message: error });
+    for (const part of core.rosterParts()) sendTo(c, 'rosterSnapshot', part);
+  }
+
+  function sendDayState(c) {
+    if (c?.localResult) sendTo(c, 'dayState', core.dayStateMessage());
   }
 
   function onDeviceConnection(ws, req) {
@@ -208,9 +226,13 @@ export function createApp(opts = {}) {
 
     switch (msg.t) {
       case 'scan': return onScan(c, d, msg.id);
-      case 'rosterSync': if (c.localRoster) sendRosterSnapshot(c); return;
+      case 'rosterSync': if (c.localResult) sendRosterSnapshot(c); return;
       case 'enrollCancel': core.cancelEnroll(d.sessionId); return;
-      case 'report': core.setReport(d); return;
+      case 'report':
+        core.setReport(d);
+        // 15-minute check (§2.9): a roster version different from the server's gets the full list
+        if (c.localResult && d.roster && typeof d.roster === 'object' && d.roster.version !== core.data.rosterVersion) sendRosterSnapshot(c);
+        return;
       case 'ack': return onAck(d);
       default: // unknown types are ignored (forward compatibility)
     }
@@ -218,21 +240,24 @@ export function createApp(opts = {}) {
 
   function onHello(c, d, id) {
     c.hello = true;
-    c.localRoster = Array.isArray(d.capabilities) && d.capabilities.includes('localRoster');
+    c.localResult = Array.isArray(d.capabilities) && d.capabilities.includes('localResult');
     core.setHello(d, c.ip);
     sendTo(c, 'welcome', {
       serverTime: iso(clock.now()),
       deviceName: core.device.deviceName,
       state: core.publicState(),
     }, id);
-    sendRosterSnapshot(c);
+    if (!c.localResult) return; // a device without localResult stays on the v1 flow: no roster, no dayState
+    // welcome -> roster parts (only when the device's version differs, §2.11) -> dayState (§2.12)
+    if (d.rosterVersion !== core.data.rosterVersion) sendRosterSnapshot(c);
+    sendDayState(c);
   }
 
   function onScan(c, d, id) {
     if (typeof d.scanId !== 'string' || !d.scanId || d.scanId.length > 64) {
       return badMessage(c, 'scan.scanId eksik veya geçersiz');
     }
-    const result = core.processScan(d);
+    const result = core.processScan(d, { localResult: c.localResult });
     const send = () => sendTo(c, 'scanResult', result, id);
     if (faults.delayScanResult) {
       const t = setTimeout(() => { if (c.ws.readyState === 1) send(); }, faults.delaySec * 1000);
@@ -337,7 +362,11 @@ export function createApp(opts = {}) {
     if (!staff.active) return qrFail(res, 'inactiveStaff');
     if (core.qrAlreadyUsed(staff.id, windowStr)) return qrFail(res, 'replay');
     const r = core.recordQrCheckin(staff, windowStr);
-    sendTo(conn, 'checkin', { staffId: staff.id, staffName: staff.name, direction: r.direction, at: r.at, source: 'qr' });
+    // the QR check-in carries its own `today`; no separate dayState (§2.12)
+    sendTo(conn, 'checkin', {
+      staffId: staff.id, staffName: staff.name, direction: r.direction, at: r.at, source: 'qr',
+      ...(conn.localResult ? { today: core.todayOf(staff.id) } : {}),
+    });
     json(res, 200, { ok: true, staffName: staff.name, direction: r.direction, at: r.at, duplicate: r.duplicate });
   }
 
@@ -361,9 +390,11 @@ export function createApp(opts = {}) {
       if (method === 'GET' && p === '/scan-results') return json(res, 200, core.data.scanResults);
       if (method === 'GET' && p === '/time-unknown') return json(res, 200, core.data.timeUnknownScans);
       if (method === 'GET' && p === '/roster') return json(res, 200, core.rosterSnapshot());
+      if (method === 'GET' && p === '/unknown-scans') return json(res, 200, core.data.unknownScans);
+      if (method === 'GET' && p === '/mismatches') return json(res, 200, core.data.mismatches);
 
       if (method !== 'POST' && method !== 'PUT') return json(res, 404, { error: 'Bulunamadı' });
-      const body = await readJson(req);
+      const body = await readJson(req, 65536); // a full 50-person roster change is bigger than 8 KB
 
       if (p === '/reset') { Object.assign(faults, FAULT_DEFAULTS); core.reset(); return json(res, 200, { ok: true }); }
       if (p === '/tick') { core.expireEnroll(); return json(res, 200, { ok: true }); }
@@ -380,7 +411,7 @@ export function createApp(opts = {}) {
         return r.error ? json(res, 400, r) : json(res, 200, r);
       }
       if (p === '/command') {
-        if (!['reboot', 'identify', 'unpair'].includes(body.name)) return json(res, 400, { error: 'Bilinmeyen komut' });
+        if (!['reboot', 'identify', 'unpair', 'report'].includes(body.name)) return json(res, 400, { error: 'Bilinmeyen komut' });
         const cmd = sendCommand(body.name, body.args ?? {});
         return cmd ? json(res, 200, cmd) : json(res, 409, { error: 'Cihaz çevrimdışı' });
       }
@@ -402,6 +433,19 @@ export function createApp(opts = {}) {
       if ((m = /^\/staff\/([\w-]+)\/active$/.exec(p))) {
         const s = core.setStaffActive(m[1], body.active);
         return s?.error ? json(res, 400, s) : s ? json(res, 200, s) : json(res, 404, { error: 'Personel bulunamadı' });
+      }
+      if ((m = /^\/staff\/([\w-]+)\/movement$/.exec(p))) { // manual movement for today; body.time (ISO) optional
+        const time = body.time == null ? undefined : Date.parse(body.time);
+        const r = core.addManualMovement(m[1], time);
+        return r.error ? json(res, r.status ?? 400, r) : json(res, 201, r);
+      }
+      if ((m = /^\/movements\/([\w-]+)\/delete$/.exec(p))) {
+        const r = core.deleteMovement(m[1]);
+        return r.error ? json(res, r.status ?? 400, r) : json(res, 200, r);
+      }
+      if ((m = /^\/unknown-scans\/([\w-]+)\/assign$/.exec(p))) {
+        const r = core.assignUnknownScan(m[1], body.staffId);
+        return r.error ? json(res, r.status ?? 400, r) : json(res, 200, r);
       }
       if ((m = /^\/staff\/([\w-]+)\/enroll$/.exec(p))) {
         const r = core.startEnroll(m[1]);

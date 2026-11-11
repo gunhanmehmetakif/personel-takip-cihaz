@@ -47,6 +47,8 @@
   X(T_NOTICE_UNPAIRED, b600_23, "Eşleşme gerekli") \
   X(T_NOTICE_TIME, b600_23, "Saat bekleniyor") \
   X(T_NOTICE_ROSTER, b600_23, "Personel listesi hatası") \
+  X(T_NOTICE_ROSTER_WAIT, b600_23, "Personel listesi bekleniyor") \
+  X(T_NOTICE_QUEUE_OLD_FMT, b600_23, "Kayıtlar %u gündür gönderilemedi") \
   X(T_IDLE_SUB_ONLINE, b400_15, "ya da QR'ı telefonla tarayın") \
   X(T_IDLE_SUB_OFFLINE, b400_15, "Kartla giriş çalışıyor, kayıt saklanır") \
   /* idle QR area */ \
@@ -73,7 +75,6 @@
   /* result titles (drawn at 54 px; long ones drop to 40 px, which carries the same letters) */ \
   X(T_RESULT_IN, sc700_88, "GİRİŞ") \
   X(T_RESULT_OUT, sc700_88, "ÇIKIŞ") \
-  X(T_RESULT_SAVED, sc700_66, "KAYDEDİLDİ") \
   X(T_RESULT_UNKNOWN, sc700_54, "TANIMSIZ KART") \
   X(T_RESULT_INACTIVE, sc700_54, "PERSONEL PASİF") \
   X(T_RESULT_RANDOM, sc700_40, "BU KART KULLANILAMAZ") \
@@ -81,14 +82,12 @@
   X(T_RESULT_QUEUE_ERROR, sc700_54, "KAYIT HATASI") \
   X(T_RESULT_UNPAIRED, sc700_54, "EŞLEŞME YOK") \
   X(T_RESULT_NO_TIME, sc700_40, "SAAT BEKLENİYOR") \
+  X(T_RESULT_NO_ROSTER, sc700_40, "LİSTE BEKLENİYOR") \
   X(T_RESULT_BIRTHDAY, sc700_54, "İYİ Kİ DOĞDUN") \
   /* result lines */ \
   X(T_RESULT_IN_SUB_FMT, b500_21, "Saat %s, iyi çalışmalar") \
   X(T_RESULT_OUT_SUB_FMT, b500_21, "Saat %s, iyi akşamlar") \
   X(T_RESULT_BIRTHDAY_SUB_FMT, b500_21, "Giriş %s") \
-  X(T_RESULT_SAVED_HEAD, b600_24, "Okutmanız cihazda saklandı") \
-  X(T_RESULT_SAVED_NOTE, b500_18, "İnternet gelince panele kendiliğinden gönderilecek. Tekrar okutmanıza gerek yok.") \
-  X(T_RESULT_SAVED_TIME_FMT, b400_16, "Saat %s") \
   X(T_RESULT_UNKNOWN_HEAD, b600_24, "Bu kart kimseye tanımlı değil") \
   X(T_RESULT_UNKNOWN_NOTE, b500_18, "Giriş kaydedilmedi. Kartınızı yöneticinize panelden tanımlatın.") \
   X(T_RESULT_INACTIVE_NOTE, b500_18, "Kaydınız pasif durumda. Giriş kaydedilmedi, yöneticinize başvurun.") \
@@ -103,6 +102,8 @@
   X(T_RESULT_NO_TIME_NOTE, b500_18, "Saat öğrenilince kartınızı yeniden okutun.") \
   X(T_RESULT_NO_TIME_WIFI_HEAD, b600_24, "WiFi bağlantısı yok") \
   X(T_RESULT_NO_TIME_WIFI_NOTE, b500_18, "Saat bekleniyor. Bağlantı gelince kartınızı yeniden okutun.") \
+  X(T_RESULT_NO_ROSTER_HEAD, b600_24, "Personel listesi bekleniyor") \
+  X(T_RESULT_NO_ROSTER_NOTE, b500_18, "Liste sunucudan inince kartınızı yeniden okutun.") \
   /* identify */ \
   X(T_IDENTIFY, sc700_54, "BEN BURADAYIM") \
   X(T_IDENTIFY_SUB, b400_15, "Panelden bu cihaz arandı. Ekrana dokununca kapanır.") \

@@ -16,8 +16,9 @@ enum ToneKind : uint8_t
   TONE_READ, // short tick: card read, answer pending
   TONE_IN,   // spoken "Hos geldin": check-in recorded
   TONE_OUT,  // spoken "Gule gule": check-out recorded
-  TONE_ERR,  // low single tone: unknown card / unusable card
+  TONE_ERR,  // low single tone: inactive staff / unusable card / conflict
   TONE_BIRTHDAY, // birthday song (13.26 s clip)
+  TONE_UNKNOWN,  // spoken "kimsin sen" clip (4.87 s): unknown card
 };
 
 void tone_begin();

@@ -109,6 +109,7 @@ static void tone_task(void *)
     else if (kind == TONE_ERR)
       for (const Seg &s : SEQ_ERR) frames = render_segment(s, amp, frames);
     else if (kind == TONE_BIRTHDAY) frames = render_clip(CLIP_SARKI, sizeof(CLIP_SARKI) / 2, v);
+    else if (kind == TONE_UNKNOWN) frames = render_clip(CLIP_KIMSIN, sizeof(CLIP_KIMSIN) / 2, v);
     else
       for (const Seg &s : SEQ_READ) frames = render_segment(s, amp, frames);
 

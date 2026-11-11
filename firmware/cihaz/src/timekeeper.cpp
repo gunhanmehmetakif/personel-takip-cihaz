@@ -2,33 +2,18 @@
 #include <Arduino.h>
 #include <sys/time.h>
 #include <time.h>
-#include "nfc.h"
 
-#ifndef USE_RTC
-#define USE_RTC 0 // DS3231 module on hand runs ~3% fast (docs/BULGULAR.md B11/B12)
-#endif
-
-#define UNIX_2000 946684800u
-#define LOCAL_OFFSET_S (3 * 3600)
 #define MIN_VALID_UNIX 1700000000u // Nov 2023: anything earlier is "never set"
-#define RTC_TOLERANCE_S 2
 
 static TimeSource s_src = TS_NONE;
 static volatile bool s_ntpFlag;
 static bool s_synced;
-#if USE_RTC
-static uint32_t s_lastRtcWrite;
-static uint32_t s_rtcUnix; // last valid DS3231 reading as UTC, 0 = none
-static uint8_t s_blindWrites; // writes that left the DS3231 still unreadable (chip missing?)
-#endif
+static uint32_t s_syncedAt; // unix time of the last NTP / server set, 0 = none
 
 void time_begin()
 {
   setenv("TZ", TZ_ISTANBUL, 1);
   tzset();
-#if !USE_RTC
-  Serial.println("saat: DS3231 kullanilmiyor (USE_RTC=0)");
-#endif
 }
 
 uint32_t time_unix()
@@ -46,10 +31,21 @@ const char *time_source_name()
   {
   case TS_NTP: return "ntp";
   case TS_SERVER: return "sunucu";
-  case TS_RTC: return "ds3231";
   default: return "yok";
   }
 }
+
+const char *time_source_code()
+{
+  switch (s_src)
+  {
+  case TS_NTP: return "ntp";
+  case TS_SERVER: return "server";
+  default: return "none";
+  }
+}
+
+uint32_t time_synced_at() { return s_syncedAt; }
 
 static void setSystem(uint32_t unixSecs)
 {
@@ -120,47 +116,11 @@ void time_from_server(const char *iso)
   setSystem(t);
   s_src = TS_SERVER;
   s_synced = true;
+  s_syncedAt = t;
   Serial.println("saat: sunucu zamani alindi");
 }
 
 void time_note_ntp() { s_ntpFlag = true; }
-
-void time_on_rtc(bool valid, uint32_t rtcLocalSecs2000)
-{
-#if !USE_RTC
-  (void)valid;
-  (void)rtcLocalSecs2000;
-  return;
-#else
-  s_rtcUnix = valid ? rtcLocalSecs2000 + UNIX_2000 - LOCAL_OFFSET_S : 0;
-  if (valid && s_src == TS_NONE)
-  {
-    setSystem(s_rtcUnix);
-    s_src = TS_RTC;
-    Serial.println("saat: DS3231 kullaniliyor (henuz senkron yok)");
-    return;
-  }
-  if (!s_synced) return;
-  uint32_t now = time_unix();
-  if (!now) return;
-  int64_t diff = valid ? (int64_t)s_rtcUnix - (int64_t)now : 1000000;
-  if (diff < 0) diff = -diff;
-  if (diff <= RTC_TOLERANCE_S || millis() - s_lastRtcWrite < 10000) return;
-  if (!valid && ++s_blindWrites > 3) return; // do not hammer a missing chip
-
-  time_t t = (time_t)now + LOCAL_OFFSET_S;
-  struct tm tm;
-  gmtime_r(&t, &tm);
-  if (tm.tm_year + 1900 < 2000 || tm.tm_year + 1900 > 2099) return;
-  DateTime dt = {(uint16_t)(tm.tm_year + 1900), (uint8_t)(tm.tm_mon + 1), (uint8_t)tm.tm_mday, (uint8_t)tm.tm_hour,
-                 (uint8_t)tm.tm_min, (uint8_t)tm.tm_sec};
-  if (nfc_request_settime(dt))
-  {
-    s_lastRtcWrite = millis();
-    Serial.println("saat: DS3231 guncelleniyor");
-  }
-#endif
-}
 
 void time_poll()
 {
@@ -169,6 +129,7 @@ void time_poll()
     s_ntpFlag = false;
     s_src = TS_NTP;
     s_synced = true;
+    s_syncedAt = time_unix();
     char b[32];
     time_iso_local(time_unix(), b, sizeof(b));
     Serial.printf("saat: NTP senkron %s\n", b);

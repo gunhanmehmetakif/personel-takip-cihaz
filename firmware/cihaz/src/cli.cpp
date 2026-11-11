@@ -1,6 +1,7 @@
 #include "cli.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include "attendance.h"
 #include "net.h"
 #include "nfc.h"
 #include "queue.h"
@@ -32,26 +33,13 @@ void cli_begin(bool queueOk) { s_queueOk = queueOk; }
 static void help()
 {
 #ifdef DEV_ALLOW_PLAINTEXT_LAN
-  Serial.println("komutlar: wifi <ssid> | server <url> | pair <8 hane> | unpair | status | wsstest <wss url>");
-  Serial.println("          a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
+  Serial.println("komutlar: wifi <ssid> | server <url> | pair <8 hane> | unpair | status | att (gunun sayimi) | wsstest <wss url>");
+  Serial.println("          a (kuyrugu onayla) | t / e (bip) | k (tanimsiz kart sesi)");
   Serial.println("          admin ac | admin pin|pinyanlis|menu|onay|yeniden|sifirla (sahte kancalar)");
   Serial.println("          mem | ui open|close enroll|result|identify|setup|wifi|pair|server | vitrin [1|2|3|kapat] | tampon <satir> <1|2> | bday [stop] (yalniz dev)");
 #else
-  Serial.println("komutlar: status | a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
+  Serial.println("komutlar: status | att (gunun sayimi) | a (kuyrugu onayla) | t / e (bip) | k (tanimsiz kart sesi)");
 #endif
-}
-
-static void set_rtc(const char *s)
-{
-  int y, mo, d, h, mi, sec, used = 0;
-  if (sscanf(s, "%d-%d-%d %d:%d:%d%n", &y, &mo, &d, &h, &mi, &sec, &used) != 6 || s[used] != 0)
-  {
-    Serial.println("rtc: HATA bicim, beklenen T2026-11-05 14:30:00");
-    return;
-  }
-  DateTime dt = {(uint16_t)y, (uint8_t)mo, (uint8_t)d, (uint8_t)h, (uint8_t)mi, (uint8_t)sec};
-  if (y < 2000 || y > 2099 || !rtc_fields_ok(dt)) Serial.println("rtc: HATA aralik disi");
-  else if (!nfc_request_settime(dt)) Serial.println("rtc: HATA mesgul, tekrar dene");
 }
 
 #ifdef DEV_ALLOW_PLAINTEXT_LAN
@@ -233,6 +221,7 @@ static void process_line(char *line)
 
   if (!line[0]) return;
   if (strcmp(line, "status") == 0) session_print_status();
+  else if (strcmp(line, "att") == 0) att_print();
 #ifdef DEV_ALLOW_PLAINTEXT_LAN
   else if (strcmp(line, "wifi") == 0)
   {
@@ -289,7 +278,7 @@ static void process_line(char *line)
   else if (strcmp(line, "i") == 0) tone_play(TONE_IN);
   else if (strcmp(line, "o") == 0) tone_play(TONE_OUT);
   else if (strcmp(line, "e") == 0) tone_play(TONE_ERR);
-  else if (line[0] == 'T' && line[1] >= '0' && line[1] <= '9') set_rtc(line + 1);
+  else if (strcmp(line, "k") == 0) tone_play(TONE_UNKNOWN);
   else
   {
     Serial.println("bilinmeyen komut, 'help' yazin");

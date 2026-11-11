@@ -70,7 +70,7 @@ cihaz ↔ sunucu **sözleşmesini** içerir. Panel tarafı ayrı projedir: `C:\U
    ulaşılamıyor" yazar; kartla giriş çalışmaya devam eder (karar 2026-11-05).
 4. **Sonuç (3 sn, tam ekran renk + ses):** yeşil GİRİŞ / turuncu ÇIKIŞ + ad + saat; mavi-gri "Kaydedildi"
    (çevrimdışı); kırmızı "Tanımsız kart" / "Personel pasif". Ses: kart okununca kısa bip, cevap gelince
-   GİRİŞ'te "Hoş geldin", ÇIKIŞ'ta "Güle güle" (konuşma), hatada alçak bip; çevrimdışıyken yalnız kısa bip (karar 2026-11-11).
+   GİRİŞ'te "Hoş geldin", ÇIKIŞ'ta "Güle güle" (konuşma), tanımsız kartta "kimsin sen" kaydı (ekran 5 sn), diğer hatalarda alçak bip; çevrimdışıyken yalnız kısa bip (karar 2026-11-11).
 5. **Kart tanımlama:** "Kart tanımlama — <ad>, kartı okutun", geri sayım, İptal. Sonuç: atandı / "Bu kart <ad>'a tanımlı".
 6. **Yönetim menüsü:** köşeye 3 sn basılı tut + PIN → WiFi değiştir, sunucu/eşleşme, parlaklık, ses,
    cihaz bilgisi (sürüm, IP, sinyal, kuyruk), yeniden başlat, eşleşmeyi kaldır.
@@ -124,21 +124,30 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
   anda kartın kime tanımlı olduğuna göre yazılır. Kart değişimi geçmişi etkilemez (karar 2026-11-05).
 - Giriş/çıkış ayrımı otomatik ve gün bazlı: günün hareketleri saat sırasına göre giriş, çıkış, giriş…
   60 sn içinde aynı kişinin ikinci okutması yeni kayıt açmaz. Gün sonunda tek kalan "çıkış eksik" işaretlenir.
-- Cihaz yalnız sonucu gösterir: GİRİŞ / ÇIKIŞ.
+- Cihaz sonucu kendi listesinden ve günün sayımından **anında** gösterir (v3, karar 2026-11-11); hareketi sunucu
+  yazar ve yönün son sözü sunucudadır. Mağazada tek cihaz vardır; cihaz sunucunun günlük özetiyle eşitlenir.
 
 ### 6.4 Çevrimdışı çalışma
 
-- **Önce yaz, sonra göster/gönder:** saat bilinen okutma önce flash'taki kalıcı kuyruğa yazılır; başarıdan sonra
-  mevcut personel listesiyle yerel sonuç gösterilir, sunucuya mevcut akışla gönderilir. `scanResult` gelince
-  "gönderildi" işaretlenir. Liste henüz yoksa veya kart tanımlama modundaysa eski sunucu-bekleme akışı korunur.
+**v3 çalışma düzeni (karar 2026-11-11, ayrıntı sözleşme §2.6 / §2.11 / §2.12):**
+
+- **Kart kabul şartı:** bu açılışta saat öğrenilmiş (NTP ya da `welcome`) **ve** personel listesi en az bir kez inmiş
+  olmalı. Yoksa okutma kabul edilmez, kuyruğa yazılmaz; ekranda "Saat bekleniyor" / "Personel listesi bekleniyor".
+  Saat modülü yoktur (DS3231 tasarımdan çıktı); saatsiz kayıt yoktur. Saat öğrenildikten sonra bağlantı kopması
+  okutmayı durdurmaz (sistem saati kristalden yürür, günde < ~1 sn kayar, B46).
+- **Önce yaz, sonra göster, arkadan gönder:** okutma kuyruğa yazılır, ekranda listeden ad + GİRİŞ/ÇIKIŞ anında
+  görünür, kuyruk bağlantı oldukça sırayla gönderilir. Genel "Kaydedildi" ekranı yoktur.
+  - Tanımsız ve pasif kartlar da kuyruğa yazılır (sunucu kart geçmişine göre çözer); ekranda "Tanımsız kart" /
+    "Personel pasif".
+  - 60 sn içinde aynı kişi: önceki sonuç gösterilir, kayıt açılmaz.
+  - Kart tanımlama yalnız bağlıyken; tanımlama okutması kuyruğa girmez, sunucu cevabı beklenir.
+- **Günün sayımı kalıcı:** kişi başına bugünkü hareket sayısı ve son hareket zamanı NVS'te; yeniden başlatmada
+  korunur, 00:00'da (İstanbul) sıfırlanır. Sunucu `scanResult` / `checkin` / `dayState` ile günlük özeti gönderir;
+  o kişinin gönderilmemiş okutması yoksa cihaz sunucuya uyar.
+- **Liste:** en çok 50 kişi, ayrı flash bölümünde (`roster`, 64 KB, iki kopya); bağlanınca sürüm karşılaştırılır,
+  farklıysa parça parça tam liste, değişiklikte anında delta, 15 dk'da bir durum raporuyla sürüm kontrolü.
+- **Uyarı:** en eski gönderilmemiş kayıt 3 günü geçince bekleme ekranında uyarı (sunucu 7 günden eskiyi reddeder).
 - Bağlantı gelince kuyruk sırayla gönderilir; sunucu `(cihaz, scanId)` ile tekrarı ayıklar → kayıpsız ve tekrarsız.
-- Açılışta saat henüz alınamadıysa okutma **kabul edilmez**, kuyruğa yazılmaz; WiFi/saat bekleme açıklaması gösterilir.
-  RTC kullanılmaz; NTP veya sunucu saati gerekir. Saat öğrenildikten sonra bağlantı kesilmesi okutmayı durdurmaz.
-  Önceki yazılımdan kalmış saatsiz kuyruk kayıtlarının mevcut gönderim/geriye hesaplama yolu korunur.
-- Personel kimliği, adı, aktifliği ve kartları kalıcı listede tutulur; sunucu tam liste/değişiklik gönderir.
-  Günlük yön kişi bazlı RAM gösterimidir (İstanbul günü, 60 saniye tekrar kuralı); gün değişimi/yeniden başlatmada
-  sıfırlanır. Günlük geçmiş sorgulaması yapılmaz. Aynı gün yeniden açılışta yerel yön sunucudan farklı olabilir;
-  sunucu gerçek hareketin son sözüdür. Kuyruk yalnız mevcut okutma verisini taşır, yerel yön eklenmez.
 - **Kuyruk biçimi: ham flash halkası (karar 2026-11-05, test geçti):** dosya sistemi yok; `queue` bölümü
   (128 KB = 32 × 4 KB blok; 2026-11-06'ya kadar 384 KB) doğrudan kullanılır. Kod: `firmware/tests/kuyruk-guc-testi/src/queue.*`.
   - Blok = 32 B başlık (imza, sıra no, CRC32) + 127 × 32 B kayıt. Kayıt CRC16'lı; önceden silinmiş boş yere tek
@@ -160,8 +169,9 @@ tasarlandı; o gün yalnız taşıma katmanı değişir.
   0,27 ms, en kötü 0,55 ms; tek kayıt işaretleme en kötü 2,1 ms; blok silme en kötü 8,7 ms; dolu halkada açılış
   kontrolü 186 ms. Not: kesintiler tesadüfen hiç yazmanın ortasına denk gelmedi (yarım kayıt yolu sahada denenmedi,
   kodda var).
-- **Flash bölümleri (4 MB):** nvs 20 KB, `factory` program 3,75 MB (tek kopya, 2026-11-06; OTA yok),
-  queue 128 KB (tip data, alt tip 0x40), coredump 64 KB.
+- **Flash bölümleri (4 MB):** nvs 20 KB, `factory` program 3,6875 MB (tek kopya; OTA yok; 2026-11-11'de 64 KB
+  `roster`'a verildi), roster 64 KB (0x3C0000, alt tip 0x41), queue 128 KB (tip data, alt tip 0x40), coredump 64 KB.
+  nvs/queue/coredump adresleri değişmez.
 
 ### 6.4.1 Rastgele kimlikli kartlar
 
@@ -247,3 +257,8 @@ testi olur.
 | 2026-11-07 | Kullanıcı: yönetim menüsüne "Cihazı sıfırla" (WiFi, sunucu, eşleşme, ayarlar ve kuyruk silinir; onay penceresi, gönderilmemiş kayıt uyarısı; menü üst çubuğunda). Bekleme ekranında saat ve tarih sütunda ortalı. Yapımcı satırı "Mehmet Akif GÜNHAN" açılış, yönetim menüsü ve USB yükleme sayfasında. Sürüm 0.2.1 ile tarayıcıdan USB güncelleme provası. Panel tarafı panel projesine devredildi (`docs/PANEL-DEVIR.md`) |
 | 2026-11-11 | Ses: giriş ve çıkış ayrı duyulur (kullanıcı kararı, kulakla seçildi). Kart okununca 50 ms bip (`TONE_READ`), sunucu cevabı gelince GİRİŞ "Hoş geldin", ÇIKIŞ "Güle güle" (kısa konuşma kaydı, `tone_clips.h`, ~42 KB, 16 kHz); hata alçak bip. Kayıtlar Microsoft edge-tts tr-TR-EmelNeural ile bir kez üretilip koda gömülür (çalışırken ağ yok); kelime değişirse yeniden üretilir. Denemeler `firmware/tests/ses-testi` (seri tuşlarla dinleme) |
 | 2026-11-11 | Doğum günü kutlaması (kullanıcı kararları): personel listesinde isteğe bağlı `birthday` "AA-GG" (yıl yok; Kodbox'taki tarihten panel üretir, boşsa kutlama yok). Yalnız günün **ilk girişinde**, çıkışta değil; günde bir kez (RAM), saat bilinmiyorsa yok; 29 Şubat artık yıl dışında 28 Şubat. Ekran + ses birlikte (B + C). Ses kullanıcının verdiği şarkının tamamı (13,3 sn; melodi ve TTS denenip bırakıldı); ekran şarkıyla 4 evreli, 13,5 sn: pasta/mumlar → "İYİ Kİ DOĞDUN" + ad → boncuk dalgası + kuş gelir → kuş konar, "Giriş SS:DD". Dokunma ya da yeni kart kutlamayı ve şarkıyı keser. Şarkı MP3'ü telifli: `firmware/cihaz/assets/` altında, repoya girmez; yalnız üretilmiş `tone_clips.h` repoda |
+| 2026-11-11 | **v3 yeniden kurgu (kullanıcı: "yama yapmayalım, doğru mimari"):** cihaz sonucu listeden anında gösterir, sunucu kaydeder ve son sözü söyler (§6.4). Her mağazada tek cihaz; liste en çok 50 kişi; gün 00:00'da başlar (gece vardiyası yok); çevrimdışı tanımsız kart kaydedilir, sunucu çözer |
+| 2026-11-11 | Saat (kullanıcı, seçenek A): saat modülü tasarımdan çıkar, kodu silinir; saat öğrenilmeden ve liste inmeden kart kabul edilmez; saatsiz kayıt ve genel "Kaydedildi" ekranı kaldırılır. Elektrik + internet birlikte giderse internet dönene kadar okutma alınmaz (bilinen sınır) |
+| 2026-11-11 | Durum raporu (kullanıcı): cihaz bağlanınca ve 15 dk'da bir sürüm, liste sürümü, bekleyen kayıt ve en eskisinin yaşı, bugünkü okutma, WiFi, saat kaynağı, yeniden başlama nedeni, kart okuyucu, bellek ve ayarları bildirir; panel bunlardan uyarı üretir. Panel "durumu yenile" komutu gönderebilir |
+| 2026-11-11 | Bölüm tablosu: `factory` 3,75 → 3,6875 MB, yeni `roster` 64 KB (0x3C0000). Bir kez tarayıcıdan yükleme gerekir; "Cihazı sil" kutusu **boş bırakılır** (işaretlenirse ayarlar ve bekleyen kayıtlar silinir). ESP Web Tools'ta soru kapatılırsa cihaz her seferinde tamamen silinir (B47), bu yüzden `new_install_prompt_erase: true` kalır |
+| 2026-11-11 | Tanımsız kartta kullanıcının verdiği "kimsin sen" kaydı çalar (`TONE_UNKNOWN`, `CLIP_KIMSIN`, 4,87 sn, ~156 KB); ekran bu yüzden en az 5 sn açık kalır (ayar 5 sn'den büyükse ayar geçerli). Pasif personel, rastgele UID, çakışma alçak bipte kalır. MP3 `firmware/cihaz/assets/`, repoya girmez |

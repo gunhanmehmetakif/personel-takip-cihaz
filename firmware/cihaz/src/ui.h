@@ -16,13 +16,13 @@ enum ResultKind : uint8_t
   RES_INACTIVE,     // staff inactive
   RES_ENROLLED,     // card assigned to the enrolling staff
   RES_CONFLICT,     // card belongs to somebody else
-  RES_SAVED,        // stored, server did not answer in time
   RES_RANDOM,       // random-UID card, refused on the device
   RES_QUEUE_FULL,
   RES_QUEUE_ERROR,
   RES_UNPAIRED,
   RES_NO_TIME,
   RES_NO_TIME_WIFI,
+  RES_NO_ROSTER,    // staff list not received yet
 };
 
 struct ResultView
@@ -86,5 +86,5 @@ void ui_hide_maintenance();
 void ui_show_update_required(const char *fwVersion);
 void ui_hide_update_required();
 
-// Dev: "wifiyok", "zayif", "sunucuyok", "guncellemevar", "uzunbas", "bakim", "guncellemegerekli", "normal".
+// Dev: "wifiyok", "zayif", "sunucuyok", "guncellemevar", "uzunbas", "bakim", "guncellemegerekli", "dogumgunu", "listebekleniyor", "kayiteski", "normal".
 void ui_demo(const char *what);

@@ -1,7 +1,7 @@
 # DURUM — Personel Takip Cihazı
 
-Son güncelleme: 2026-11-11 (doğum günü). Plan: `docs/PLAN.md`. Kararlar: `docs/PRD.md` §8. Sözleşme:
-`docs/cihaz-api-sozlesmesi.md` (**v1 + v2 ekleri**). İddialar: `docs/BULGULAR.md`. Test düzeni: `docs/test-duzeni.md`. Panel devri:
+Son güncelleme: 2026-11-11 (v3 yeniden kurgu, 0.4.0).
+`docs/cihaz-api-sozlesmesi.md` (**v3**). İddialar: `docs/BULGULAR.md`. Test düzeni: `docs/test-duzeni.md`. Panel devri:
 `docs/PANEL-DEVIR.md`. Ekran tasarımları: https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
 
 ## Fazlar
@@ -20,8 +20,8 @@ Sürüm 0.2.1 (yapımcı satırı: açılış, yönetim menüsü, yükleme sayfa
 Kartta 0.2.0 dev; 0.2.1 `firmware/tests/web-yukleme/bin`'de hazır. **Tarayıcıdan 0.2.1 yükleme testi sonucu
 alınmadı** (kullanıcı yapacaktı: "Güncelleme var" görünmeli, yükleme sonrası kaybolmalı, eşleşme korunmalı).
 
-Ses (2026-11-11, kartta dev ile denendi, sesler iyi): kart okununca bip, GİRİŞ "Hoş geldin", ÇIKIŞ "Güle güle", hata bip
-(`tone.cpp`, `tone_clips.h`; seri `i`/`o`/`t`/`e`). Denemeler `firmware/tests/ses-testi`.
+Ses (2026-11-11, kartta dev ile denendi, sesler iyi): kart okununca bip, GİRİŞ "Hoş geldin", ÇIKIŞ "Güle güle", tanımsız kart "kimsin sen"
+(ekran 5 sn), diğer hatalar bip (`tone.cpp`, `tone_clips.h`; seri `i`/`o`/`t`/`e`/`k`). "kimsin sen" kartta yüklü, **kulakla denenmedi**. Denemeler `firmware/tests/ses-testi`.
 
 Doğum günü (2026-11-11, sürüm 0.3.0, kartta dev ile sahte sunucuda çalıştı): günün ilk girişinde 13,5 sn kutlama
 ekranı + şarkı (PLAN son bölüm, PRD §8). Personel listesi artık cihaza bağlı (`localRoster`). Flash dev %63,2,
@@ -33,19 +33,17 @@ Seri komutlar (dev): `mem`, `ui open|close <ekran>`, `ui demo <durum>`, `vitrin 
 
 ## Sıradaki adımlar
 
-**Devam eden iş (2026-11-07, onaylı):** saat kapısı + kalıcı personel listesi yapıldı (liste alımı 11-11'de
-bağlandı); kalan: RAM'den yerel sonuç (sunucuyu beklemeden ad/yön, `roster_by_uid` henüz kullanılmıyor). Ayrıntı
-`PLAN.md` "Yerel sonuç ve saat kapısı". Doğum günü: sesin kesilirken tık yapıp yapmadığı dinlenmedi; konfeti
-akıcılığı ve evre zamanlaması kullanıcı geri bildirimiyle ince ayarlanabilir. Panel (Kodbox) `birthday` göndermiyor
-(`PANEL-DEVIR.md` madde 11).
+**Devam eden iş (2026-11-11, onaylı): v3 yeniden kurgu, sürüm 0.4.0** (PLAN "v3 yeniden kurgu", PRD §6.4/§8, sözleşme v3).
+Dalga 1-2 bitti: yerel sonuç (listeden anında ad + yön), saat + liste kabul şartı, saat modülü kodu silindi,
+liste ayrı `roster` bölümünde (50 kişi, parçalı), kalıcı günün sayımı (`attendance.*`), dayState/today,
+durum raporu v3 (15 dk), `report` komutu. dev %64, release %63,2 derlendi; `npm test` 94/94; kartta 0.4.0 dev
+yüklü (yeni bölüm tablosu yazıldı, eşleşme korundu), sahte sunucuya bağlandı, liste + dayState geldi. **Kullanıcı kart testi iyi (2026-11-11)**; commit edildi.
+Sıradaki: gerçek sunucu (panel projesi) ile çalıştırma.
 
-1. 0.2.1 USB yükleme testinin sonucunu kullanıcıya sor (yoksa: `node firmware/tests/web-yukleme/serve.mjs`,
-   sahte sunucu `npm start`, Chrome'da localhost:8090).
-2. Adım 6 dayanıklılık: 24-48 saat prizde; fiş çekme (kuyruk sağlam mı), WiFi kesme; arada `mem`.
-3. Panel projesi (`kodbox_entegre`, ayrı oturum): `docs/PANEL-DEVIR.md`'ye göre. Sözleşme değişirse önce burada
-   sözleşme + sahte sunucu + testler.
-4. Küçük işler: PIN ekranında "Gir" tuşu işlevsiz (otomatik kontrol); klavyede Sil/Shift metin (ikon değil); kurulumda
-   http/https ipucu (kullanıcıya soruldu, cevap yok); `nfc.cpp` "kurtarilamaz" logu; B24; sertifika ad testi gerçek panelle.
+1. Gerçek sunucuyla deneme: panel sözleşme v3'ü (`localResult`) uygulamalı; uygulamazsa cihaz liste beklemede kalır.
+2. 0.4.0'ı `web-yukleme`'ye kopyala, tarayıcıdan yükleme testi ("Cihazı sil" kutusu boş).
+3. Panel devri: `PANEL-DEVIR.md`'ye v3 (liste sürümü, parçalı liste, dayState/today, report v3 uyarıları, tanımsız okutmalar).
+4. Adım 6 dayanıklılık; küçük işler: PIN "Gir" tuşu, klavye Sil/Shift, `pal::SAVED_*` ve `sc700_66` kullanılmıyorsa kaldır.
 
 ## Açık konular
 
@@ -53,7 +51,7 @@ akıcılığı ve evre zamanlaması kullanıcı geri bildirimiyle ince ayarlanab
 
 ## Bilinen sorunlar
 
-- DS3231 arızalı (%3,2 hızlı): `USE_RTC=0`; saat alınmadan elektrik kesilirse okutmalar `timeUnknown`.
+- Saat modülü yok: elektrik + internet birlikte giderse internet dönene kadar okutma alınmaz (karar A).
 - Seri port resetinde PN532 SCL'yi tutabiliyor (B20): USB çıkar-tak.
 - WebSockets projede yamalı kopya (`lib/WebSockets/PATCHES.md`, kapanış kodu yaması dahil).
 - PlatformIO factory'li tablodan sınırı okuyamıyor: `board_upload.maximum_size` elle (B39).

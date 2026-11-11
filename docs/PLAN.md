@@ -75,3 +75,21 @@ Gecikme ölçümü kullanıcı kararıyla atlandı. Donanım yüklemesi/testi ve
 3. Ekran: 4 evreli 13,5 sn kutlama (`ui.cpp` `BDAY_*` sabitleri), `img_cake_44`, `img_bird_40`; dokununca kapanır.
 4. Ses: şarkının tamamı `CLIP_SARKI` (PSRAM tamponu 224.000 kare), `tone_stop()`, yeni ses çalanı keser.
 5. Kartta denendi: `ui demo dogumgunu` + `bday`, sahte sunucuda gerçek kart okutması (kullanıcı: "çalıştı").
+
+## v3 yeniden kurgu (onay 2026-11-11) — sürüm 0.4.0
+
+Gerekçe ve kurallar: PRD §6.4 ve §8 (2026-11-11), sözleşme v3 (§2.6, §2.9, §2.11, §2.12). Agent'lar derleme yapmaz;
+`pio` ve `npm test` ana oturumda.
+
+| Dalga | İş | Dosyalar |
+|---|---|---|
+| 1a | Sahte sunucu v3 + testler + yönetim sayfası (durum raporu, tanımsız okutmalar, günün hareketleri) | `tools/mock-server/**` |
+| 1b | Liste: ayrı `roster` bölümü (2 × 32 KB kopya), 50 kişi, parçalı tam liste, sürüm | `roster.*`, `partitions.csv`, `platformio.ini` |
+| 1c | Günün sayımı (yeni): kalıcı sayım, 60 sn, gönderilmemiş sayısı, özetle eşitleme, doğum günü bayrağı | yeni `attendance.*` |
+| 1d | Ekran: "Kaydedildi" kalkar, "Liste bekleniyor" sonucu, yeni bildirim metinleri | `ui.*`, `ui_text*.h`, `ui_showcase.cpp` |
+| 1e | Saat modülü kodu silinir; rapor kaynakları (yeniden başlama nedeni, sayaçlar, saat kaynağı) | `rtc.*` (silinir), `nfc.*`, `timekeeper.*`, `cli.cpp`, `main.cpp` (tek satır), `net.*`, yeni `diag.*` |
+| 2 | Bağlama: okutma akışı tek yol, kabul şartı, kuyruk, `dayState`/`today`, liste parçaları, rapor, komut; 0.4.0 | `session.*`, `main.cpp`, `cli.cpp`, `admin_glue.cpp`, `settings.cpp`, `version.h`, `web-yukleme` |
+| 3 | Ana oturum: fontlar, dev/release derleme, `npm test`, sahte sunucuyla kart denemesi; kullanıcı kart testi | — |
+
+Kullanıcı testi (tek seferde): normal okutma (ad anında), 60 sn tekrar, WiFi kesip okutma + geri açma, fiş çekip
+takma (sayım korunur, saat gelmeden kart alınmaz), panelde ad değiştirme, tanımsız kart, QR girişi.

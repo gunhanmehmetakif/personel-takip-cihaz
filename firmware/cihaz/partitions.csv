@@ -1,6 +1,8 @@
 # Name,    Type, SubType,  Offset,   Size
 # No OTA (2026-11-06): one app copy, updates over USB. nvs/queue/coredump offsets must not move.
+# roster (v3): two 32 KB copies (A/B) of the staff list; factory shrank from 0x3C0000 to 0x3B0000 to make room.
 nvs,       data, nvs,      0x9000,   0x5000
-factory,   app,  factory,  0x10000,  0x3C0000
+factory,   app,  factory,  0x10000,  0x3B0000
+roster,    data, 0x41,     0x3C0000, 0x10000
 queue,     data, 0x40,     0x3D0000, 0x20000
 coredump,  data, coredump, 0x3F0000, 0x10000

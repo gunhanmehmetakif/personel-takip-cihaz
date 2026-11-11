@@ -9,7 +9,7 @@
  *   wsstest <wss url>  (dev) TLS + certificate bundle check against a public echo server
  *   ui open|close setup|wifi|pair|server   (dev) open the setup flow pages
  *   status             connection / time / queue summary (no secrets)
- *   a / t / e / T<yyyy-mm-dd hh:mm:ss>   bench: ack whole queue / beeps / set DS3231
+ *   a / t / e          bench: ack whole queue / beeps
  ******************************************************************************/
 #pragma once
 

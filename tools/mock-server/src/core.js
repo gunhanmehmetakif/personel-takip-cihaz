@@ -13,6 +13,30 @@ const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const UID_RE = /^([0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/;
 const utf8Size = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
+// Contract §2.11 roster limits
+export const MAX_STAFF = 50;
+export const MAX_ROSTER_BYTES = 16384;
+export const MAX_MESSAGE_BYTES = 4096;
+export const MAX_PARTS = 8;
+const BAD_RESETS = ['panic', 'watchdog', 'brownout'];
+const DAY_MS = 86_400_000;
+
+/**
+ * Splits a full roster into rosterSnapshot parts (§2.11): every message (whole envelope) is at most
+ * 4096 bytes and a person is never split. An empty roster is one part with an empty list.
+ */
+export function chunkRoster(version, staff) {
+  // part/parts are single digits (parts <= 8); 9/9 is the widest case
+  const size = (list) => utf8Size({ t: 'rosterSnapshot', d: { version, part: 9, parts: 9, staff: list } });
+  const groups = [[]];
+  for (const s of staff) {
+    const cur = groups[groups.length - 1];
+    if (cur.length && size([...cur, s]) > MAX_MESSAGE_BYTES) groups.push([s]);
+    else cur.push(s);
+  }
+  return groups.map((g, i) => ({ version, part: i + 1, parts: groups.length, staff: g }));
+}
+
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 export const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -28,7 +52,11 @@ function emptyData() {
     assignments: [], // { uid, staffId, from, to } — half-open [from, to)
     movements: [],
     scanResults: {}, // "<deviceId>|<scanId>" -> first scanResult.d
-    timeUnknownScans: [],
+    timeUnknownScans: [], // legacy (pre-localResult) devices only
+    unknownSeq: 0,
+    unknownScans: [], // queued scans answered unknownCard (§2.6); { id, deviceId, scanId, uid, scannedAt, receivedAt, resolved }
+    mismatches: [], // scan.shownDirection differed from the server's direction (§2.6)
+    resetLog: [], // { bootId, reason, at } for panic / watchdog / brownout reports
     qrUses: {}, // "<deviceId>|<staffId>|<window>" -> true
   };
 }
@@ -334,9 +362,42 @@ export class Core extends EventEmitter {
 
   setReport(d) {
     const dev = this.device;
-    dev.lastReport = { ...d, receivedAt: iso(this.now()) };
-    dev.lastSeen = iso(this.now());
+    const now = this.now();
+    dev.lastReport = { ...d, receivedAt: iso(now) };
+    dev.lastSeen = iso(now);
+    if (BAD_RESETS.includes(d.resetReason) && Number.isInteger(d.bootId)
+      && !this.data.resetLog.some((x) => x.bootId === d.bootId && x.reason === d.resetReason)) {
+      this.data.resetLog.push({ bootId: d.bootId, reason: d.resetReason, at: now });
+      if (this.data.resetLog.length > 100) this.data.resetLog.shift();
+    }
     this.markChanged();
+  }
+
+  /** Panel warnings of §2.9 computed from the last hello / report (v1/v2 short reports are understood too). */
+  deviceWarnings() {
+    const dev = this.device;
+    if (!dev || !dev.tokenHash) return [];
+    const now = this.now();
+    const rep = dev.lastReport;
+    const out = [];
+    const add = (code, text) => out.push({ code, text });
+    const fw = rep?.fw ?? dev.lastHello?.fw;
+    const latest = dev.state.firmware?.latest;
+    if (isSemver(fw) && isSemver(latest) && compareSemver(fw, latest) === -1) add('oldFirmware', `Eski sürüm (${fw}, en son ${latest})`);
+    if (rep?.roster && rep.roster.version !== this.data.rosterVersion) {
+      add('rosterMismatch', `Liste farklı (cihaz ${rep.roster.version ?? 'yok'}, sunucu ${this.data.rosterVersion})`);
+    }
+    const oldest = rep?.queue?.oldestAt ? Date.parse(rep.queue.oldestAt) : NaN;
+    if (!Number.isNaN(oldest) && now - oldest > DAY_MS) add('oldQueue', 'Kuyrukta 1 günden eski okutma var');
+    const today = istanbulDay(now);
+    const resets = this.data.resetLog.filter((x) => istanbulDay(x.at) === today).length;
+    if (resets > 3) add('resets', `Bugün ${resets} kez çökme / watchdog / voltaj düşmesi`);
+    if ((rep?.hw?.nfcOk ?? rep?.nfcOk) === false) add('nfc', 'Kart okuyucu (NFC) hatalı');
+    const rssi = rep?.net?.rssi ?? rep?.rssi;
+    if (typeof rssi === 'number' && rssi < -75) add('weakSignal', `Zayıf Wi-Fi sinyali (${rssi} dBm)`);
+    const ref = rep?.receivedAt ?? dev.lastHello?.receivedAt;
+    if (ref && now - Date.parse(ref) > 20 * 60_000) add('noReport', '20 dakikadır rapor yok');
+    return out;
   }
 
   touchSeen() {
@@ -365,8 +426,14 @@ export class Core extends EventEmitter {
 
   rosterSnapshot() { return { version: this.data.rosterVersion, staff: this.rosterStaff() }; }
 
+  /** The current full roster as rosterSnapshot parts (§2.11). */
+  rosterParts() {
+    const { version, staff } = this.rosterSnapshot();
+    return chunkRoster(version, staff);
+  }
+
   validateRoster(staff, version = this.data.rosterVersion + 1) {
-    if (!Array.isArray(staff) || staff.length > 32) return 'Personel listesi en fazla 32 kişi olabilir';
+    if (!Array.isArray(staff) || staff.length > MAX_STAFF) return `Personel listesi en fazla ${MAX_STAFF} kişi olabilir`;
     const ids = new Set();
     const uids = new Set();
     for (const s of staff) {
@@ -380,7 +447,8 @@ export class Core extends EventEmitter {
         uids.add(uid);
       }
     }
-    if (utf8Size({ version, staff }) > 3584) return 'Personel listesi 3584 UTF-8 baytı aşamaz';
+    if (utf8Size({ version, staff }) > MAX_ROSTER_BYTES) return `Personel listesi ${MAX_ROSTER_BYTES} UTF-8 baytı aşamaz`;
+    if (chunkRoster(version, staff).length > MAX_PARTS) return `Personel listesi ${MAX_PARTS} parçaya sığmıyor`;
     return null;
   }
 
@@ -420,13 +488,7 @@ export class Core extends EventEmitter {
     const error = this.validateRoster(next);
     if (error) return { error };
     if (JSON.stringify(before) === JSON.stringify(next)) return { ok: true, version: this.data.rosterVersion };
-    const previous = new Map(before.map((s) => [s.id, s]));
-    const delta = {
-      baseVersion: this.data.rosterVersion, version: this.data.rosterVersion + 1,
-      upsert: next.filter((s) => JSON.stringify(s) !== JSON.stringify(previous.get(s.id))),
-      removed: before.filter((s) => !next.some((n) => n.id === s.id)).map((s) => s.id),
-    };
-    if (utf8Size({ t: 'rosterDelta', d: delta }) > 4096) return { error: 'Liste değişikliği 4096 baytlık mesaj sınırını aşıyor' };
+    // a delta over 4096 bytes is not an error: the app sends the full list instead (§2.11)
     const oldOwners = new Map(before.flatMap((s) => s.cards.map((uid) => [uid, s.id])));
     const newOwners = new Map(next.flatMap((s) => s.cards.map((uid) => [uid, s.id])));
     const now = this.now();
@@ -506,9 +568,9 @@ export class Core extends EventEmitter {
    * scans may land before existing movements). Directions of that Istanbul day are then
    * recomputed from scratch (parity by time order).
    */
-  addMovement({ staff, time, source, queued, uid = null, scanId = null, deviceId = null, deviceTime = null }) {
+  addMovement({ staff, time, source, queued, uid = null, scanId = null, deviceId = null, deviceTime = null, manual = false }) {
     let nearest = null;
-    for (const m of this.data.movements) {
+    for (const m of manual ? [] : this.data.movements) { // manual entries skip the 60 s rule
       if (m.staffId !== staff.id) continue;
       const d = Math.abs(m.time - time);
       if (d < DUPLICATE_WINDOW_MS && (!nearest || d < Math.abs(nearest.time - time))) nearest = m;
@@ -545,6 +607,54 @@ export class Core extends EventEmitter {
       .map((m) => this.movementView(m));
   }
 
+  /** Contract §2.12: the staff member's daily summary for the server's current Istanbul day. */
+  todayOf(staffId, ms = this.now()) {
+    const day = istanbulDay(ms);
+    let count = 0;
+    let last = null;
+    for (const m of this.data.movements) {
+      if (m.staffId !== staffId || istanbulDay(m.time) !== day) continue;
+      count += 1;
+      if (last == null || m.time > last) last = m.time;
+    }
+    return { date: day, count, lastAt: last == null ? null : iso(last) };
+  }
+
+  /** dayState.d: everyone with at least one movement today. */
+  dayStateMessage() {
+    const date = istanbulDay(this.now());
+    const staff = [];
+    for (const s of this.data.staff) {
+      const t = this.todayOf(s.id);
+      if (t.count > 0) staff.push({ id: s.id, count: t.count, lastAt: t.lastAt });
+    }
+    return { date, staff };
+  }
+
+  /** Admin: adds today's movement by hand (no 60 s rule); the device gets a dayState (§2.12). */
+  addManualMovement(staffId, time = this.now()) {
+    const staff = this.data.staff.find((s) => s.id === staffId);
+    if (!staff) return { error: 'Personel bulunamadı', status: 404 };
+    if (!Number.isFinite(time) || istanbulDay(time) !== istanbulDay(this.now())) return { error: 'Yalnız bugünkü hareket eklenebilir' };
+    const r = this.addMovement({ staff, time, source: 'manual', queued: false, manual: true });
+    this.emit('dayState');
+    return { ok: true, movement: this.movementView(r.movement) };
+  }
+
+  /** Admin: deletes one of today's movements and recomputes the day. */
+  deleteMovement(id) {
+    const i = this.data.movements.findIndex((m) => m.id === id);
+    if (i < 0) return { error: 'Hareket bulunamadı', status: 404 };
+    const m = this.data.movements[i];
+    const day = istanbulDay(m.time);
+    if (day !== istanbulDay(this.now())) return { error: 'Yalnız bugünkü hareket silinebilir' };
+    this.data.movements.splice(i, 1);
+    this.recomputeDay(m.staffId, day);
+    this.markChanged();
+    this.emit('dayState');
+    return { ok: true };
+  }
+
   staffStatus(staffId, day) {
     const n = this.data.movements.filter((m) => m.staffId === staffId && istanbulDay(m.time) === day).length;
     return n === 0 ? 'absent' : n % 2 === 1 ? 'inside' : 'out';
@@ -553,25 +663,29 @@ export class Core extends EventEmitter {
   // ---------- scans ----------
 
   /** Contract §2.6. Returns scanResult.d; the first result per (deviceId, scanId) is final. */
-  processScan(scan) {
+  processScan(scan, ctx = {}) {
     this.expireEnroll();
     const key = `${this.device.deviceId}|${scan.scanId}`;
     const stored = this.data.scanResults[key];
     if (stored) return stored;
-    const res = { scanId: scan.scanId, ...this.evaluateScan(scan) };
+    const body = this.evaluateScan(scan, ctx);
+    if (ctx.localResult && body.staffId) body.today = this.todayOf(body.staffId); // §2.12
+    const res = { scanId: scan.scanId, ...body };
     this.data.scanResults[key] = res;
     this.markChanged();
     return res;
   }
 
-  evaluateScan(scan) {
+  /** ctx.localResult: the device announced the v3 `localResult` capability (§2.6 v3 rules). */
+  evaluateScan(scan, ctx = {}) {
+    const v3 = ctx.localResult === true;
     const now = this.now();
     const rejected = (message) => ({ status: 'rejected', message });
     const uid = scan.uid;
     if (typeof uid !== 'string' || !UID_RE.test(uid)) return rejected('Geçersiz kart kimliği');
     if (uid.length === 8 && uid.startsWith('08')) return rejected('Rastgele kimlikli kart kabul edilmez');
 
-    if (scan.timeUnknown === true) {
+    if (!v3 && scan.timeUnknown === true) {
       this.data.timeUnknownScans.push({
         deviceId: this.device.deviceId, scanId: scan.scanId, uid, receivedAt: iso(now),
         staffName: this.cardOwnerAt(uid, now)?.name ?? null,
@@ -604,14 +718,33 @@ export class Core extends EventEmitter {
       }
       this.closeEnroll();
     }
+    // v3: a live (queued:false) scan is only ever an enrollment scan; it never opens a movement
+    if (v3 && scan.queued !== true) return rejected('Tanımlama oturumu açık değil');
 
     const owner = this.cardOwnerAt(uid, time);
-    if (!owner) return { status: 'unknownCard' };
+    if (!owner) {
+      if (scan.queued === true) this.recordUnknownScan(scan, uid, time);
+      return { status: 'unknownCard' };
+    }
     if (!owner.active) return { status: 'inactiveStaff', staffId: owner.id, staffName: owner.name };
     const r = this.addMovement({
       staff: owner, time, source: 'card', queued: scan.queued === true, uid,
       scanId: scan.scanId, deviceId: this.device.deviceId, deviceTime,
     });
+    const shown = scan.shownDirection;
+    if ((shown === 'in' || shown === 'out') && shown !== r.movement.direction) {
+      const entry = {
+        scanId: scan.scanId, uid, staffId: owner.id, shownDirection: shown, direction: r.movement.direction, at: iso(now),
+      };
+      this.data.mismatches.push(entry);
+      if (this.data.mismatches.length > 50) this.data.mismatches.shift();
+      this.emit('mismatch', entry);
+    }
+    // a late scan landing before existing movements recomputes the day: tell the device (§2.12)
+    if (!r.duplicate && scan.queued === true
+      && this.data.movements.some((m) => m.staffId === owner.id && m.id !== r.movement.id && m.time > r.movement.time && istanbulDay(m.time) === istanbulDay(r.movement.time))) {
+      this.emit('dayState');
+    }
     return {
       status: r.duplicate ? 'duplicate' : 'recorded',
       staffId: owner.id,
@@ -619,6 +752,35 @@ export class Core extends EventEmitter {
       direction: r.movement.direction,
       recordedAt: iso(r.movement.time),
     };
+  }
+
+  // ---------- unknown scans ----------
+
+  recordUnknownScan(scan, uid, time) {
+    this.data.unknownScans.push({
+      id: `u${++this.data.unknownSeq}`, deviceId: this.device.deviceId, scanId: scan.scanId, uid,
+      scannedAt: time, receivedAt: this.now(), resolved: null,
+    });
+    if (this.data.unknownScans.length > 200) this.data.unknownScans.shift();
+  }
+
+  /** Admin hook: assigns the card to a staff member and books that scan as a movement at its original time. */
+  assignUnknownScan(id, staffId) {
+    const u = this.data.unknownScans.find((x) => x.id === id);
+    if (!u) return { error: 'Tanımsız okutma bulunamadı', status: 404 };
+    if (u.resolved) return { error: 'Bu okutma zaten işlendi' };
+    const staff = this.data.staff.find((s) => s.id === staffId);
+    if (!staff) return { error: 'Personel bulunamadı', status: 404 };
+    if (!staff.active) return { error: 'Pasif personele kart atanamaz' };
+    const a = this.assignCard(u.uid, staffId);
+    if (!a.ok) return { error: a.conflict ? `Kart ${a.conflict.name} üzerinde aktif` : a.error };
+    const r = this.addMovement({
+      staff, time: u.scannedAt, source: 'card', queued: true, uid: u.uid, scanId: u.scanId, deviceId: u.deviceId,
+    });
+    u.resolved = { staffId, at: iso(this.now()), movementId: r.movement.id, duplicate: r.duplicate };
+    this.markChanged();
+    this.emit('dayState');
+    return { ok: true, duplicate: r.duplicate, movement: this.movementView(r.movement) };
   }
 
   // ---------- QR ----------
@@ -653,6 +815,11 @@ export class Core extends EventEmitter {
       })),
       movementsToday: this.movements({ day: today }).reverse(),
       timeUnknown: this.data.timeUnknownScans.slice(-20).reverse(),
+      unknownScans: this.data.unknownScans.slice(-30).reverse().map((u) => ({
+        id: u.id, scanId: u.scanId, uid: u.uid, scannedAt: iso(u.scannedAt), receivedAt: iso(u.receivedAt),
+        resolved: u.resolved ? { ...u.resolved, staffName: names.get(u.resolved.staffId) ?? '?' } : null,
+      })),
+      mismatches: this.data.mismatches.slice(-10).reverse(),
       cardHistory: this.data.assignments.slice(-30).reverse().map((a) => ({
         uid: a.uid, staffName: names.get(a.staffId) ?? '?', from: iso(a.from), to: a.to ? iso(a.to) : null,
       })),
