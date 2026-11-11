@@ -1,11 +1,13 @@
 #include "ui.h"
 #include <Arduino.h>
+#include <math.h>
 #include <lvgl.h>
 #include "fonts/fonts.h"
 #include "icons/icons.h"
 #include "ui_palette.h"
 #include "ui_screens.h"
 #include "ui_showcase.h"
+#include "tone.h"
 #include "ui_text.h"
 
 #define SCREEN_W 480
@@ -509,12 +511,364 @@ struct ResSpec
   const char *note;
 };
 
+// Birthday celebration (13.5 s, in step with the birthday song played separately by tone_play):
+//   phase 1 (0 .. PHASE2)      cake rises, candles light, first confetti burst, title/name still faint
+//   phase 2 (PHASE2 .. PHASE3) "iyi ki doğdun" fully visible, name pulses, confetti rains
+//   phase 3 (PHASE3 .. PHASE4) coloured beads wave across the bottom, the bird glides in from the right edge
+//   phase 4 (PHASE4 .. TOTAL)  bird lands beside the cake, sparse confetti, entry time line fades in
+// Phase times are measured from the start of the result screen and are tuned against the clip.
+// One lv_timer drives everything: a fixed pool of particle objects is moved and re-shaped, nothing is created or
+// deleted during the show. The timer is deleted by bday_stop() (rebuild, close, tap).
+#define BDAY_PHASE2_MS 4400
+#define BDAY_PHASE3_MS 8900
+#define BDAY_PHASE4_MS 11500
+#define BDAY_TOTAL_MS 13500
+#define BDAY_TICK_MS 60
+#define BDAY_CONFETTI_COUNT 24
+#define BDAY_RISE_MS 1000        // cake rise
+#define BDAY_FLAME_ON_MS 900     // candles light up
+#define BDAY_BURST_X (SCREEN_W / 2)
+#define BDAY_BURST_Y 140
+#define BDAY_BEAD_D 10
+#define BDAY_BEAD_BASE_Y 252
+#define BDAY_BIRD_LAND_MS 500    // glide lasts until PHASE4 + this
+#define BDAY_PAD_X 26            // root padding: ignore-layout children are positioned inside it
+#define BDAY_PAD_Y 20
+#define BDAY_FAINT_OPA 70
+
+struct Particle
+{
+  lv_obj_t *o;
+  int16_t w, h;
+  bool round;
+  bool shown;
+  int16_t x0, vx, vyBurst, vyRain;
+  uint16_t delay, off;
+};
+
+static Particle s_bp[BDAY_CONFETTI_COUNT];
+static lv_timer_t *s_bdayTimer;
+static lv_obj_t *s_bdayCake;
+static lv_obj_t *s_bdayFlame[3];
+static lv_obj_t *s_bdayBird;
+static lv_obj_t *s_bdayTitle;
+static lv_obj_t *s_bdayName;
+static lv_obj_t *s_bdaySub;
+static int s_bdayBirdX, s_bdayBirdY; // final (landed) screen position
+static int s_bdayPhase;
+static int s_bdayTitleOpa = -1;
+static int s_bdaySubOpa = -1;
+static int s_bdayNameMix = -1;
+static int s_bdayFlameH[3];
+
+// Positions are screen coordinates; the root's padding is subtracted.
+static void placeAbs(lv_obj_t *o, int sx, int sy) { lv_obj_set_pos(o, sx - BDAY_PAD_X, sy - BDAY_PAD_Y); }
+
+static void bday_stop()
+{
+  if (s_bdayTimer)
+  {
+    lv_timer_delete(s_bdayTimer);
+    s_bdayTimer = nullptr;
+  }
+  for (int i = 0; i < BDAY_CONFETTI_COUNT; i++) s_bp[i].o = nullptr;
+  s_bdayCake = s_bdayBird = s_bdayTitle = s_bdayName = s_bdaySub = nullptr;
+  for (int i = 0; i < 3; i++) s_bdayFlame[i] = nullptr;
+}
+
+// Touching the celebration ends it at once, together with the song.
+static void on_bday_tap(lv_event_t *)
+{
+  tone_stop();
+  s_resUntil = 0;
+  screens_close(SCR_RESULT);
+}
+
+static void pShow(Particle &p, bool on)
+{
+  if (p.shown == on) return;
+  p.shown = on;
+  show(p.o, on);
+}
+
+static void pShape(Particle &p, bool bead)
+{
+  int w = bead ? BDAY_BEAD_D : p.w, h = bead ? BDAY_BEAD_D : p.h;
+  lv_obj_set_size(p.o, w, h);
+  lv_obj_set_style_radius(p.o, (bead || p.round) ? w / 2 : 1, 0);
+}
+
+static void birthday_confetti(lv_obj_t *root)
+{
+  const int nColors = sizeof(pal::BDAY_CONFETTI) / sizeof(pal::BDAY_CONFETTI[0]);
+  uint32_t seed = 0x2F6E2B1u; // fixed seed: the same pattern every time, no rand() state touched
+  auto next = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+  for (int i = 0; i < BDAY_CONFETTI_COUNT; i++)
+  {
+    Particle &p = s_bp[i];
+    p.w = 6 + (int)(next() % 5); // 6..10 px
+    p.round = (next() & 1) != 0;
+    p.h = p.round ? p.w : p.w + 2 + (int)(next() % 3);
+    p.x0 = (i * (SCREEN_W - 12) / BDAY_CONFETTI_COUNT) + (int)(next() % 14);
+    p.vx = -170 + (int)(next() % 341);
+    p.vyBurst = -300 + (int)(next() % 161);
+    p.vyRain = 90 + (int)(next() % 81);
+    p.delay = 450 + next() % 400;
+    p.off = next() % 200;
+    p.shown = false;
+    p.o = box(root, 0, 0, p.w, p.h, pal::BDAY_CONFETTI[(i + (int)(next() % 3)) % nColors], p.round ? p.w / 2 : 1);
+    lv_obj_add_flag(p.o, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_add_flag(p.o, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+// Rain: starts above the screen (staggered by off), wraps from the bottom back to the top.
+static bool pRain(Particle &p, int i, float tau, float speed, int &x, int &y)
+{
+  const int L = SCREEN_H + 24;
+  float s = p.vyRain * speed * tau - p.off;
+  if (s < 0) return false;
+  y = (int)fmodf(s, (float)L) - 12;
+  x = p.x0 + (int)(8.0f * sinf(tau * 4.0f + i));
+  return true;
+}
+
+static void bday_tick(lv_timer_t *)
+{
+  uint32_t t = millis() - s_resStart;
+  if (t > BDAY_TOTAL_MS) t = BDAY_TOTAL_MS;
+  float ts = t / 1000.0f;
+  int phase = t < BDAY_PHASE2_MS ? 1 : t < BDAY_PHASE3_MS ? 2 : t < BDAY_PHASE4_MS ? 3 : 4;
+
+  if (phase != s_bdayPhase)
+  {
+    bool beads = phase == 3;
+    if (beads != (s_bdayPhase == 3))
+      for (int i = 0; i < BDAY_CONFETTI_COUNT; i++) pShape(s_bp[i], beads);
+    s_bdayPhase = phase;
+  }
+
+  // Particles
+  for (int i = 0; i < BDAY_CONFETTI_COUNT; i++)
+  {
+    Particle &p = s_bp[i];
+    int x = 0, y = 0;
+    bool on = false;
+    switch (phase)
+    {
+    case 1:
+      if (t >= p.delay)
+      {
+        float tau = (t - p.delay) / 1000.0f;
+        x = BDAY_BURST_X + (int)(p.vx * tau);
+        y = BDAY_BURST_Y + (int)(p.vyBurst * tau + 140.0f * tau * tau); // gravity 280 px/s^2
+        on = y < SCREEN_H && x > -12 && x < SCREEN_W + 12;
+      }
+      break;
+    case 2:
+      on = pRain(p, i, (t - BDAY_PHASE2_MS) / 1000.0f, 1.0f, x, y);
+      break;
+    case 3:
+      x = 12 + i * (SCREEN_W - 24) / (BDAY_CONFETTI_COUNT - 1) - BDAY_BEAD_D / 2;
+      y = BDAY_BEAD_BASE_Y - BDAY_BEAD_D / 2 + (int)(6.0f * sinf(ts * 6.0f + i * 0.55f));
+      on = true;
+      break;
+    default:
+      on = i % 3 == 0 && pRain(p, i, (t - BDAY_PHASE4_MS) / 1000.0f, 0.8f, x, y);
+      break;
+    }
+    if (on) placeAbs(p.o, x, y);
+    pShow(p, on);
+  }
+
+  // Cake: rises with an overshoot, then bobs. Candle flames flicker once lit.
+  if (s_bdayCake)
+  {
+    float ty;
+    if (t < BDAY_RISE_MS)
+    {
+      float q = t / (float)BDAY_RISE_MS - 1.0f;
+      float f = 1.0f + 2.70158f * q * q * q + 1.70158f * q * q; // ease-out-back
+      ty = 200.0f * (1.0f - f);
+    }
+    else ty = -3.5f * (1.0f - cosf((t - BDAY_RISE_MS) / 1000.0f * 5.2f));
+    lv_obj_set_style_translate_y(s_bdayCake, (int)ty, 0);
+    bool lit = t >= BDAY_FLAME_ON_MS;
+    for (int i = 0; i < 3; i++)
+    {
+      if (!s_bdayFlame[i]) continue;
+      show(s_bdayFlame[i], lit);
+      if (!lit) continue;
+      int h = 8 + (int)lroundf(3.0f * sinf(ts * 21.0f + i * 2.1f));
+      if (h != s_bdayFlameH[i])
+      {
+        s_bdayFlameH[i] = h;
+        lv_obj_set_height(s_bdayFlame[i], h);
+        lv_obj_set_y(s_bdayFlame[i], 16 - h);
+      }
+    }
+  }
+
+  // Title and name: faint until phase 2, then fully visible.
+  if (s_bdayTitle)
+  {
+    int opa = BDAY_FAINT_OPA;
+    if (t >= BDAY_PHASE2_MS - 500)
+    {
+      int d = (int)(t - (BDAY_PHASE2_MS - 500));
+      opa = d >= 700 ? 255 : BDAY_FAINT_OPA + (255 - BDAY_FAINT_OPA) * d / 700;
+      opa &= ~7;
+    }
+    if (opa != s_bdayTitleOpa)
+    {
+      s_bdayTitleOpa = opa;
+      lv_obj_set_style_text_opa(s_bdayTitle, (lv_opa_t)opa, 0);
+      if (s_bdayName) lv_obj_set_style_text_opa(s_bdayName, (lv_opa_t)opa, 0);
+    }
+  }
+  if (s_bdayName)
+  {
+    // Colour pulse on the beat (about 120 per minute) during phase 2.
+    int mix = phase == 2 ? (int)((sinf(ts * 12.57f) * 0.5f + 0.5f) * 255.0f) & ~31 : 0;
+    if (mix != s_bdayNameMix)
+    {
+      s_bdayNameMix = mix;
+      lv_color_t c = lv_color_mix(lv_color_hex(pal::BDAY_NAME_ACCENT), lv_color_hex(pal::ON_COLOR), (uint8_t)mix);
+      lv_obj_set_style_text_color(s_bdayName, c, 0);
+    }
+  }
+
+  // Bird: hidden until phase 3, glides in from the right edge with a sine wobble, lands in phase 4.
+  if (s_bdayBird)
+  {
+    bool flying = t >= BDAY_PHASE3_MS;
+    show(s_bdayBird, flying);
+    if (flying)
+    {
+      float p = (t - BDAY_PHASE3_MS) / (float)(BDAY_PHASE4_MS + BDAY_BIRD_LAND_MS - BDAY_PHASE3_MS);
+      if (p > 1.0f) p = 1.0f;
+      float e = 1.0f - (1.0f - p) * (1.0f - p);
+      int startX = SCREEN_W + 4;
+      int x = startX + (int)((s_bdayBirdX - startX) * e);
+      int y = s_bdayBirdY + (int)((1.0f - p) * (-12.0f + 14.0f * sinf(p * 13.0f)));
+      placeAbs(s_bdayBird, x, y);
+    }
+  }
+
+  // Entry time line fades in during phase 4.
+  if (s_bdaySub)
+  {
+    int opa = 0;
+    if (t >= BDAY_PHASE4_MS)
+    {
+      int d = (int)(t - BDAY_PHASE4_MS);
+      opa = d >= 600 ? 255 : 255 * d / 600;
+      opa &= ~7;
+    }
+    if (opa != s_bdaySubOpa)
+    {
+      s_bdaySubOpa = opa;
+      lv_obj_set_style_text_opa(s_bdaySub, (lv_opa_t)opa, 0);
+    }
+  }
+}
+
+static void birthday_build(lv_obj_t *root, const ResultView &v)
+{
+  const int innerW = SCREEN_W - 52;
+  setColor(root, pal::BDAY_BG);
+  lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+  flex(root, LV_FLEX_FLOW_COLUMN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_hor(root, BDAY_PAD_X, 0);
+  lv_obj_set_style_pad_top(root, BDAY_PAD_Y, 0);
+  lv_obj_set_style_pad_row(root, 0, 0);
+  lv_obj_add_event_cb(root, on_bday_tap, LV_EVENT_CLICKED, NULL);
+
+  birthday_confetti(root); // created first: everything below is drawn over it
+
+  // Title: 54 px, 40 px when it does not fit. The box is the font's line height (İ dot / Ğ breve are not clipped).
+  const lv_font_t *const titleFonts[] = {&lv_font_sc700_54, &lv_font_sc700_40};
+  const lv_font_t *tf = fitFont(T_RESULT_BIRTHDAY, innerW - 16, titleFonts, 2);
+  lv_obj_t *tl = lineLabel(root, tf, pal::ON_COLOR, innerW, LV_TEXT_ALIGN_CENTER);
+  lv_label_set_text(tl, T_RESULT_BIRTHDAY);
+  lv_obj_set_style_text_letter_space(tl, 1, 0);
+  lv_obj_set_style_text_opa(tl, BDAY_FAINT_OPA, 0);
+
+  lv_obj_t *dc = disc(root, 64, pal::BDAY_ICON_BG);
+  lv_obj_set_style_margin_top(dc, 4, 0);
+  lv_obj_center(icon(dc, &img_cake_44, pal::ON_COLOR));
+  // Candle flames above the three dots of the cake icon (dots at x 8/12/16 of 24, y 4.5, icon drawn at 44 px).
+  const int flameCx[3] = {25, 32, 39};
+  for (int i = 0; i < 3; i++)
+  {
+    s_bdayFlameH[i] = 0;
+    s_bdayFlame[i] = box(dc, flameCx[i] - 3, 8, 6, 8, pal::BDAY_FLAME, 3);
+    lv_obj_add_flag(s_bdayFlame[i], LV_OBJ_FLAG_HIDDEN);
+  }
+
+  const lv_font_t *const nameFonts[] = {&lv_font_b600_36, &lv_font_b600_30, &lv_font_b600_26};
+  const lv_font_t *nf = fitFont(v.name, innerW, nameFonts, 3);
+  lv_obj_t *nl = lineLabel(root, nf, pal::ON_COLOR, innerW, LV_TEXT_ALIGN_CENTER);
+  lv_label_set_text(nl, v.name);
+  lv_obj_set_style_margin_top(nl, 10, 0);
+  lv_obj_set_style_text_opa(nl, BDAY_FAINT_OPA, 0);
+
+  s_bdaySub = nullptr;
+  if (v.time[0])
+  {
+    char sub[32];
+    snprintf(sub, sizeof(sub), T_RESULT_BIRTHDAY_SUB_FMT, v.time);
+    lv_obj_t *sl = lineLabel(root, &lv_font_b500_21, pal::BDAY_SUB_TEXT, innerW, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_text(sl, sub);
+    lv_obj_set_style_margin_top(sl, 6, 0);
+    lv_obj_set_style_text_opa(sl, LV_OPA_TRANSP, 0);
+    s_bdaySub = sl;
+  }
+
+  // The cake's final place decides where the bird lands (right beside it); read before the rise offset is applied.
+  lv_obj_update_layout(root);
+  lv_area_t ca;
+  lv_obj_get_coords(dc, &ca);
+  const int birdD = 56;
+  s_bdayBirdX = ca.x2 + 1 + 10;
+  s_bdayBirdY = ca.y1 + (64 - birdD) / 2;
+  lv_obj_t *bd = disc(root, birdD, pal::BDAY_ICON_BG);
+  lv_obj_add_flag(bd, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_add_flag(bd, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_center(icon(bd, &img_bird_40, pal::ON_COLOR));
+  placeAbs(bd, SCREEN_W + 4, s_bdayBirdY);
+
+  lv_obj_set_style_translate_y(dc, 200, 0); // below the screen until the rise starts
+  s_bdayCake = dc;
+  s_bdayBird = bd;
+  s_bdayTitle = tl;
+  s_bdayName = nl;
+  s_bdayPhase = 0;
+  s_bdayTitleOpa = s_bdaySubOpa = s_bdayNameMix = -1;
+
+  s_resBar = makeBar(root, 0, 0, SCREEN_W, 6, 0, pal::BDAY_BAR, pal::ON_COLOR, &s_resFill);
+  lv_obj_add_flag(s_resBar, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  placeAbs(s_resBar, 0, SCREEN_H - 6);
+  lv_obj_set_width(s_resFill, SCREEN_W);
+
+  s_bdayTimer = lv_timer_create(bday_tick, BDAY_TICK_MS, nullptr);
+  bday_tick(s_bdayTimer); // first frame without waiting for the period
+}
+
 static void result_build(lv_obj_t *root, const ResultView &v)
 {
+  bday_stop(); // timer first: it holds pointers into the objects cleaned below
+  lv_obj_remove_event_cb(root, on_bday_tap); // only the celebration closes on touch
   lv_obj_clean(root);
   s_resBar = nullptr;
   s_resFill = nullptr;
   s_resFillPct = -1;
+
+  if (v.kind == RES_IN && v.birthday)
+  {
+    birthday_build(root, v);
+    return;
+  }
 
   char nameBuf[64];
   snprintf(nameBuf, sizeof(nameBuf), "%s", v.name);
@@ -576,6 +930,13 @@ static void result_build(lv_obj_t *root, const ResultView &v)
   case RES_UNPAIRED:
     r = {pal::DEVICE_WARN_BG, pal::DEVICE_WARN_BAR, pal::ON_COLOR, pal::DEVICE_WARN_ICON_BG, pal::ON_COLOR, pal::DEVICE_WARN_SUB_TEXT,
          &img_unlink_36, 62, 62, &lv_font_sc700_54, T_RESULT_UNPAIRED, T_RESULT_UNPAIRED_HEAD, T_RESULT_UNPAIRED_NOTE};
+    break;
+  case RES_NO_TIME:
+  case RES_NO_TIME_WIFI:
+    r = {pal::DEVICE_WARN_BG, pal::DEVICE_WARN_BAR, pal::ON_COLOR, pal::DEVICE_WARN_ICON_BG, pal::ON_COLOR, pal::DEVICE_WARN_SUB_TEXT,
+         &img_warning_36, 62, 62, &lv_font_sc700_40, T_RESULT_NO_TIME,
+         v.kind == RES_NO_TIME_WIFI ? T_RESULT_NO_TIME_WIFI_HEAD : T_RESULT_NO_TIME_HEAD,
+         v.kind == RES_NO_TIME_WIFI ? T_RESULT_NO_TIME_WIFI_NOTE : T_RESULT_NO_TIME_NOTE};
     break;
   default: break; // RES_UNKNOWN keeps the defaults; ENROLLED / CONFLICT never get here
   }
@@ -639,6 +1000,7 @@ static void build_result(lv_obj_t *root) { result_build(root, s_resView); }
 
 static void destroyed_result()
 {
+  bday_stop();
   s_resBar = nullptr;
   s_resFill = nullptr;
 }
@@ -1104,6 +1466,7 @@ static void armResultTimer(uint32_t ms)
 void ui_show_result(const ResultView &v, uint32_t ms)
 {
   s_resView = v;
+  if (v.kind == RES_IN && v.birthday && ms < BDAY_TOTAL_MS) ms = BDAY_TOTAL_MS; // celebration stays up
   armResultTimer(ms);
   if (v.kind == RES_ENROLLED || v.kind == RES_CONFLICT)
   {
@@ -1252,6 +1615,15 @@ void ui_demo(const char *what)
   else if (strcmp(what, "uzunbas") == 0) ui_set_hold_progress(60);
   else if (strcmp(what, "bakim") == 0) ui_show_maintenance(70, 3);
   else if (strcmp(what, "guncellemegerekli") == 0) ui_show_update_required("0.2.0");
+  else if (strcmp(what, "dogumgunu") == 0)
+  {
+    ResultView v = {};
+    v.kind = RES_IN;
+    snprintf(v.name, sizeof(v.name), "%s", "Ayşe Yılmaz");
+    snprintf(v.time, sizeof(v.time), "%s", "09:00");
+    v.birthday = true;
+    ui_show_result(v, BDAY_TOTAL_MS);
+  }
   else if (strcmp(what, "normal") == 0)
   {
     ui_set_status(3, true, 0);

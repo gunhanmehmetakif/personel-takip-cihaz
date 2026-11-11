@@ -21,6 +21,8 @@ enum ResultKind : uint8_t
   RES_QUEUE_FULL,
   RES_QUEUE_ERROR,
   RES_UNPAIRED,
+  RES_NO_TIME,
+  RES_NO_TIME_WIFI,
 };
 
 struct ResultView
@@ -28,6 +30,7 @@ struct ResultView
   ResultKind kind;
   char name[64]; // staff name (IN / OUT / INACTIVE / ENROLLED) or the other holder (CONFLICT)
   char time[8];  // "09:00" or empty
+  bool birthday; // RES_IN only: show the birthday celebration
 };
 
 enum NoticeLevel : uint8_t

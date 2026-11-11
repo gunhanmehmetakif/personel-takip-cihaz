@@ -46,6 +46,10 @@ Sahte sunucuyu çalıştırıp davranışı görmek için: `cd tools/mock-server
    sayfada yapımcı satırı "Yapımcı: Mehmet Akif GÜNHAN". Yazılım dosyaları (`bootloader.bin`, `partitions.bin`,
    `firmware.bin`, adresler 0x0 / 0x8000 / 0x10000) cihaz reposunda `pio run -e release` çıktısıdır.
 10. **Unutulan PIN sıfırlama:** yalnız USB güncelleme sayfasından; yöntem bu sayfa yazılırken belirlenir (sözleşme §5).
+11. **Doğum günü (`birthday`, sözleşme §2.11):** Kodbox'ta kayıtlı doğum tarihinden **yılı atıp** `"MM-DD"` olarak personel
+    listesindeki (`rosterSnapshot` / `rosterDelta`) kişi nesnesine `birthday` alanını koy. Tarih yoksa ya da geçersizse alanı
+    hiç gönderme; kutlanmasını istemeyen kişi için de alan boş bırakılır (boş string de kabul edilir ama gönderilmemesi
+    tercih edilir). Yıl asla gönderilmez. Alan kişi başına ~19 bayt ekler; 32 kişi 3584/4096 bayt sınırına yaklaşır.
 
 ## Karar bekleyen açık noktalar (sözleşme §5)
 

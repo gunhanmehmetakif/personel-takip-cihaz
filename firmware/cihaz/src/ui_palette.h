@@ -58,6 +58,15 @@ inline constexpr uint32_t SAVED_ICON_BG = 0x3B5A6E;    // icon disc
 inline constexpr uint32_t SAVED_BAR = 0x436479;        // bottom progress bar
 inline constexpr uint32_t SAVED_SUB_TEXT = 0xD3E1EA;   // sub text
 
+// Birthday celebration (entry result of a staff member on their birthday)
+inline constexpr uint32_t BDAY_BG = 0xA33A8F;          // screen background (white text contrast ~5.9)
+inline constexpr uint32_t BDAY_ICON_BG = 0xBD55A8;     // cake icon disc
+inline constexpr uint32_t BDAY_BAR = 0xC66BB4;         // bottom progress bar
+inline constexpr uint32_t BDAY_SUB_TEXT = 0xF8E1F2;    // entry time line
+inline constexpr uint32_t BDAY_FLAME = 0xFFC93C;        // candle flames on the cake
+inline constexpr uint32_t BDAY_NAME_ACCENT = 0xFFE066;  // name pulse colour (phase 2)
+inline constexpr uint32_t BDAY_CONFETTI[] = {0xFFD23F, 0x5EE0A0, 0x58C4FF, 0xFF8A3D, 0xFF8FC0, 0xFFFFFF};
+
 // Present in the current device but not in the design
 inline constexpr uint32_t LEGACY_SAVED = 0x41596B;     // saved result background; moves to design color in Step 2
 inline constexpr uint32_t LEGACY_BAR_OFF = 0x2E4A3B;   // inactive signal bar; moves to design color in Step 2

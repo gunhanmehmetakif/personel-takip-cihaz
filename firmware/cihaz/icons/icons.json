@@ -17,6 +17,28 @@
       "WifiSifre"
     ]
   },
+  "bird": {
+    "variants": [
+      {
+        "size": 40,
+        "stroke": 1.8
+      }
+    ],
+    "screens": [
+      "Dogumgunu"
+    ]
+  },
+  "cake": {
+    "variants": [
+      {
+        "size": 44,
+        "stroke": 1.8
+      }
+    ],
+    "screens": [
+      "Dogumgunu"
+    ]
+  },
   "card": {
     "variants": [
       {

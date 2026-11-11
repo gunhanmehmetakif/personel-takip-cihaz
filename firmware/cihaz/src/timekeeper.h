@@ -1,9 +1,8 @@
 /*******************************************************************************
  * timekeeper.h - one wall clock for the device (the ESP32 system clock, UTC).
  *
- * Sources, best first: SNTP, serverTime from pair/welcome, DS3231. The DS3231
- * keeps Istanbul local time (UTC+3, no DST); it is read once while nothing
- * better is known and rewritten whenever SNTP / the server disagree with it.
+ * Active sources: SNTP and serverTime from pair/welcome. The DS3231 is disabled
+ * by USE_RTC=0 because the installed module runs too fast.
  * Main loop task only, except time_note_ntp() which any task may call.
  ******************************************************************************/
 #pragma once

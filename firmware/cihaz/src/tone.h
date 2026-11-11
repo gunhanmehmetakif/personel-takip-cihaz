@@ -13,11 +13,16 @@
 
 enum ToneKind : uint8_t
 {
-  TONE_OK,  // rising two-tone: recognised card
-  TONE_ERR, // low single tone: unknown card / unusable card
+  TONE_READ, // short tick: card read, answer pending
+  TONE_IN,   // spoken "Hos geldin": check-in recorded
+  TONE_OUT,  // spoken "Gule gule": check-out recorded
+  TONE_ERR,  // low single tone: unknown card / unusable card
+  TONE_BIRTHDAY, // birthday song (13.26 s clip)
 };
 
 void tone_begin();
 void tone_play(ToneKind kind);
 void tone_set_enabled(bool on);
 void tone_set_volume(uint8_t percent); // 0-100
+// Ends the playing sound at once (I2S stops, amp parks). Thread-safe. tone_play() also cuts the playing sound.
+void tone_stop();

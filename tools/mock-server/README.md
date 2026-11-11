@@ -1,6 +1,6 @@
 # Sahte sunucu (C0)
 
-Personel takip cihazı için `docs/cihaz-api-sozlesmesi.md` (v1) sözleşmesini uygulayan geliştirme sunucusu.
+Personel takip cihazı için `docs/cihaz-api-sozlesmesi.md` (v2) sözleşmesini uygulayan geliştirme sunucusu. HTTP/WS cihaz yolları `/api/device/v1/...` olarak kalır; roster yalnız `localRoster` bildiren cihaza gider.
 Cihaz yazılımı bu sunucuya karşı geliştirilir; panel (`kodbox_entegre`) aynı testlerle doğrulanır.
 
 Node.js 22, tek bağımlılık `ws`. Kalıcılık `data.json` (gitignore'da).
@@ -40,8 +40,7 @@ Tek sayfa, canlı güncellenir (`/admin/ws`). Telefonda da kullanılabilir.
   ses, sonuç ekranı süresi, QR açık/süre, yönetici PIN (4-6 rakam; salt + SHA-256 + `length` olarak gider). *Yazılım sürümü* satırı: en son / en düşük sürüm (`state.firmware`), *Sürümleri gönder* ile cihaza itilir; başlangıç değerleri `FW_LATEST` / `FW_MIN` ortam değişkenleri (varsayılan `0.1.0`). Kaydedince durum sürümü artar
   ve tam durum cihaza itilir.
 - **Eşleştirme:** *Kod üret* → 8 haneli kod + geri sayım.
-- **Personeller:** bugünkü durum (içeride / çıktı / gelmedi), ekle, aktif/pasif, mevcut kart UID, *Kart ekle / Kartı
-  değiştir* (60 sn tanımlama modu, geri sayım, İptal). Kart geçmişi sağ altta.
+- **Personeller:** bugünkü durum (içeride / çıktı / gelmedi), ekle, ad değiştir, aktif/pasif, kartları düzenle, sil, *Kart ekle / Kartı değiştir* (60 sn tanımlama modu, geri sayım, İptal). Kart geçmişi sağ altta. Kartı başka kişiye taşımak iki kişiyi tek atomik değişiklikte günceller.
 - **Bugünkü hareketler:** saat, personel, GİRİŞ/ÇIKIŞ, kaynak (kart/QR), kuyruktan gelip gelmediği. Zamansız
   (`timeUnknown`) okutmalar ayrı listelenir.
 - **Mesaj günlüğü:** cihazla her mesaj (gelen/giden) ve bağlantı olayları, son 500.
@@ -111,7 +110,9 @@ oluştur, kart ata, eşleştirme kodu üret) isterse `admin()` yardımcısı de�
 | `POST /firmware` `{latest?, min?}` | `state.firmware` ayarlar (`x.y.z`, `min <= latest`; geçersizse 400); durum sürümü artar |
 | `POST /command` `{name}` | `reboot`, `identify`, `unpair` (cihaz çevrimdışıysa 409; `otaUpdate` v1'de yok, 400) |
 | `POST /unpair` `{force?}` | Komut gönderir; çevrimdışıysa ya da `force` ile token'ı hemen geçersiz kılar |
-| `POST /staff` `{name}` | Personel ekler |
+| `POST /staff` `{name, birthday?}` | Personel ekler (`birthday` isteğe bağlı `MM-DD`; geçersizse 400) |
+| `GET /roster` | `{version,staff}` tam yerel liste |
+| `POST /roster/change` `{upsert?,removed?}` | Tam kişi nesneleriyle atomik ad/aktiflik/kart güncelleme veya silme; geçersiz liste 400 |
 | `POST /staff/:id/active` `{active}` | Aktif/pasif |
 | `POST /staff/:id/enroll` | 60 sn kart tanımlama modunu açar |
 | `POST /enroll/cancel` | Tanımlamayı iptal eder |
@@ -123,6 +124,11 @@ oluştur, kart ata, eşleştirme kodu üret) isterse `admin()` yardımcısı de�
 | `GET /messages`, `/scan-results`, `/time-unknown` | Günlük, saklanan scanResult'lar, zamansız okutmalar |
 | `POST /tick` | Süre dolumu kontrolünü hemen çalıştırır (testler) |
 | `POST /reset` | Tüm veriyi ve hata ayarlarını sıfırlar, soketi kapatır |
+
+Örnek atomik kart devri: `POST /admin/api/roster/change` gövdesi
+`{"upsert":[{"id":"st1","name":"Ayşe Demir","active":true,"cards":[]},{"id":"st2","name":"Mehmet Kaya","active":true,"cards":["04A1B2C3D4E5F6"]}]}`.
+Kişi nesnesinde isteğe bağlı `birthday` (`MM-DD`, yıl yok; boş string alanı siler, geçersiz değer 400) bulunabilir; yalnız doğum günü değişince de delta üretilir. Yönetim sayfasında personel formunda doğum günü alanı ve "Bugün" düğmesi vardır.
+Sınırlar: 32 kişi; kimlik 31, ad 63 UTF-8 bayt; kişi başına 4 geçerli UID; `{version,staff}` en fazla 3584 bayt. Liste değişimi ardışık `rosterDelta` olarak iletilir; bağlantı ve `rosterSync` tam snapshot üretir. `scanResult` ve `checkin` `staffId` içerir. Simülatörün eski `timeUnknown` denemesi uyumluluk testi içindir; yeni firmware saatsiz okutma oluşturmaz.
 
 ## Üretimden bilinçli farklar
 

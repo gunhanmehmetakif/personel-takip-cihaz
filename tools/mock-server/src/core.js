@@ -11,6 +11,7 @@ const MAX_AGE_MS = 7 * 86_400_000;
 const MAX_FUTURE_MS = 5 * 60_000;
 const ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const UID_RE = /^([0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/;
+const utf8Size = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 export const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -21,6 +22,9 @@ function emptyData() {
     pairCodes: [],
     device: null,
     staff: [],
+    archivedStaff: [],
+    rosterVersion: 0,
+    rosterIdSeq: 0,
     assignments: [], // { uid, staffId, from, to } — half-open [from, to)
     movements: [],
     scanResults: {}, // "<deviceId>|<scanId>" -> first scanResult.d
@@ -120,6 +124,7 @@ export class Core extends EventEmitter {
     this.dirty = false;
     this.saveScheduled = false;
     this.data = this.load();
+    this.data.rosterIdSeq = Math.max(this.data.rosterIdSeq, ...this.data.staff.map((s) => Number(/^st(\d+)$/.exec(s.id)?.[1] ?? 0)));
     const st = this.data.device?.state;
     if (st && st.mode === 'enroll') { st.mode = 'normal'; st.enroll = null; st.version += 1; }
   }
@@ -340,24 +345,122 @@ export class Core extends EventEmitter {
 
   // ---------- staff & cards ----------
 
-  addStaff(name) {
-    const n = typeof name === 'string' ? name.trim() : '';
-    if (!n || n.length > 60) return { error: 'Ad soyad 1-60 karakter olmalı' };
-    const staff = { id: `st${this.data.staff.length + 1}`, name: n, active: true, createdAt: iso(this.now()) };
-    this.data.staff.push(staff);
+  rosterStaff() {
+    return this.data.staff.map(({ id, name, active, birthday }) => ({
+      id, name, active,
+      cards: this.data.assignments.filter((a) => a.staffId === id && a.to == null).map((a) => a.uid),
+      ...(birthday ? { birthday } : {}),
+    }));
+  }
+
+  /** "MM-DD" with a real month/day (Feb 29 allowed); empty string and undefined mean "no birthday". */
+  static validBirthday(v) {
+    if (v === undefined || v === '') return true;
+    const m = typeof v === 'string' ? /^(\d{2})-(\d{2})$/.exec(v) : null;
+    if (!m) return false;
+    const month = Number(m[1]);
+    const day = Number(m[2]);
+    return month >= 1 && month <= 12 && day >= 1 && day <= [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  }
+
+  rosterSnapshot() { return { version: this.data.rosterVersion, staff: this.rosterStaff() }; }
+
+  validateRoster(staff, version = this.data.rosterVersion + 1) {
+    if (!Array.isArray(staff) || staff.length > 32) return 'Personel listesi en fazla 32 kişi olabilir';
+    const ids = new Set();
+    const uids = new Set();
+    for (const s of staff) {
+      if (!s || typeof s.id !== 'string' || !s.id || Buffer.byteLength(s.id, 'utf8') > 31 || ids.has(s.id)) return 'Personel kimliği geçersiz veya tekrarlı';
+      if (typeof s.name !== 'string' || !s.name.trim() || Buffer.byteLength(s.name, 'utf8') > 63 || typeof s.active !== 'boolean') return 'Personel adı veya aktiflik geçersiz';
+      if (!Array.isArray(s.cards) || s.cards.length > 4) return 'Kişi başına en fazla 4 kart olabilir';
+      if (!Core.validBirthday(s.birthday)) return 'Doğum günü AA-GG biçiminde ve geçerli bir tarih olmalı';
+      ids.add(s.id);
+      for (const uid of s.cards) {
+        if (typeof uid !== 'string' || !UID_RE.test(uid) || (uid.length === 8 && uid.startsWith('08')) || uids.has(uid)) return 'Kart UID geçersiz veya birden fazla kişide';
+        uids.add(uid);
+      }
+    }
+    if (utf8Size({ version, staff }) > 3584) return 'Personel listesi 3584 UTF-8 baytı aşamaz';
+    return null;
+  }
+
+  publishRoster(before) {
+    const after = this.rosterStaff();
+    const old = new Map(before.map((s) => [s.id, s]));
+    const upsert = after.filter((s) => JSON.stringify(s) !== JSON.stringify(old.get(s.id)));
+    const removed = before.filter((s) => !after.some((n) => n.id === s.id)).map((s) => s.id);
+    if (!upsert.length && !removed.length) return;
+    const baseVersion = this.data.rosterVersion;
+    this.data.rosterVersion += 1;
     this.markChanged();
-    return { staff };
+    this.emit('roster', { baseVersion, version: this.data.rosterVersion, upsert, removed });
+  }
+
+  updateRoster(change) {
+    if (!change || typeof change !== 'object' || Array.isArray(change)) return { error: 'Geçersiz liste değişikliği' };
+    const { upsert = [], removed = [] } = change;
+    if (!Array.isArray(upsert) || !Array.isArray(removed)) return { error: 'Geçersiz liste değişikliği' };
+    const before = this.rosterStaff();
+    const next = structuredClone(before);
+    const seen = new Set();
+    for (const id of removed) {
+      if (typeof id !== 'string' || seen.has(id) || !next.some((s) => s.id === id)) return { error: 'Silinecek personel geçersiz' };
+      seen.add(id);
+      next.splice(next.findIndex((s) => s.id === id), 1);
+    }
+    for (const s of upsert) {
+      if (!s || typeof s.id !== 'string' || seen.has(s.id) || Object.keys(s).some((k) => !['id', 'name', 'active', 'cards', 'birthday'].includes(k))) return { error: 'Personel değişikliği geçersiz' };
+      seen.add(s.id);
+      const i = next.findIndex((x) => x.id === s.id);
+      if (i < 0 && this.data.archivedStaff.some((x) => x.id === s.id)) return { error: 'Silinmiş personel kimliği tekrar kullanılamaz' };
+      const person = { ...s };
+      if (person.birthday === '') delete person.birthday; // normalized: empty means no birthday
+      if (i < 0) next.push(person); else next[i] = person;
+    }
+    const error = this.validateRoster(next);
+    if (error) return { error };
+    if (JSON.stringify(before) === JSON.stringify(next)) return { ok: true, version: this.data.rosterVersion };
+    const previous = new Map(before.map((s) => [s.id, s]));
+    const delta = {
+      baseVersion: this.data.rosterVersion, version: this.data.rosterVersion + 1,
+      upsert: next.filter((s) => JSON.stringify(s) !== JSON.stringify(previous.get(s.id))),
+      removed: before.filter((s) => !next.some((n) => n.id === s.id)).map((s) => s.id),
+    };
+    if (utf8Size({ t: 'rosterDelta', d: delta }) > 4096) return { error: 'Liste değişikliği 4096 baytlık mesaj sınırını aşıyor' };
+    const oldOwners = new Map(before.flatMap((s) => s.cards.map((uid) => [uid, s.id])));
+    const newOwners = new Map(next.flatMap((s) => s.cards.map((uid) => [uid, s.id])));
+    const now = this.now();
+    for (const a of this.data.assignments) if (a.to == null && newOwners.get(a.uid) !== a.staffId) a.to = now;
+    for (const [uid, id] of newOwners) if (oldOwners.get(uid) !== id) this.data.assignments.push({ uid, staffId: id, from: now, to: null });
+    const prior = new Map(this.data.staff.map((s) => [s.id, s]));
+    for (const id of removed) this.data.archivedStaff.push({ ...prior.get(id), active: false });
+    this.data.staff = next.map((s) => {
+      const { birthday: _old, ...rest } = prior.get(s.id) ?? {};
+      return { ...rest, id: s.id, name: s.name, active: s.active, ...(s.birthday ? { birthday: s.birthday } : {}), createdAt: prior.get(s.id)?.createdAt ?? iso(now) };
+    });
+    this.publishRoster(before);
+    return { ok: true, version: this.data.rosterVersion };
+  }
+
+  addStaff(name, birthday) {
+    const n = typeof name === 'string' ? name.trim() : '';
+    const id = `st${++this.data.rosterIdSeq}`;
+    const person = { id, name: n, active: true, cards: [] };
+    if (birthday !== undefined && birthday !== null) person.birthday = birthday;
+    const r = this.updateRoster({ upsert: [person] });
+    if (r.error) { this.data.rosterIdSeq -= 1; return r; }
+    return { staff: this.staffById(id) };
   }
 
   setStaffActive(id, active) {
     const s = this.data.staff.find((x) => x.id === id);
     if (!s) return null;
-    s.active = !!active;
-    this.markChanged();
-    return s;
+    if (typeof active !== 'boolean') return { error: 'Aktiflik değeri geçersiz' };
+    const r = this.updateRoster({ upsert: [{ ...this.rosterStaff().find((x) => x.id === id), active }] });
+    return r.error ? r : this.staffById(id);
   }
 
-  staffById(id) { return this.data.staff.find((s) => s.id === id) ?? null; }
+  staffById(id) { return this.data.staff.find((s) => s.id === id) ?? this.data.archivedStaff.find((s) => s.id === id) ?? null; }
 
   currentCard(staffId) {
     return this.data.assignments.find((a) => a.staffId === staffId && a.to == null)?.uid ?? null;
@@ -368,18 +471,26 @@ export class Core extends EventEmitter {
    * are closed (to = now), never deleted. An active holder blocks the move.
    */
   assignCard(uid, staffId, at = this.now()) {
+    const before = this.rosterStaff();
     const now = at;
     const cur = this.data.assignments.find((a) => a.uid === uid && a.to == null);
     if (cur && cur.staffId === staffId) return { ok: true, alreadyAssigned: true };
     if (cur) {
       const holder = this.staffById(cur.staffId);
       if (holder?.active) return { ok: false, conflict: holder };
-      cur.to = now;
     }
     const mine = this.data.assignments.find((a) => a.staffId === staffId && a.to == null);
+    const candidate = structuredClone(before);
+    for (const s of candidate) s.cards = s.cards.filter((card) => card !== uid && !(s.id === staffId && card === mine?.uid));
+    const target = candidate.find((s) => s.id === staffId);
+    if (!target) return { ok: false, error: 'Personel bulunamadı' };
+    target.cards.push(uid);
+    const error = this.validateRoster(candidate);
+    if (error) return { ok: false, error };
+    if (cur) cur.to = now;
     if (mine) mine.to = now;
     this.data.assignments.push({ uid, staffId, from: now, to: null });
-    this.markChanged();
+    this.publishRoster(before);
     return { ok: true, alreadyAssigned: false };
   }
 
@@ -488,21 +599,22 @@ export class Core extends EventEmitter {
         if (!r.ok) return { status: 'enrollConflict', otherStaffName: r.conflict.name };
         this.closeEnroll();
         return r.alreadyAssigned
-          ? { status: 'enrolled', staffName: staff.name, alreadyAssigned: true }
-          : { status: 'enrolled', staffName: staff.name };
+          ? { status: 'enrolled', staffId: staff.id, staffName: staff.name, alreadyAssigned: true }
+          : { status: 'enrolled', staffId: staff.id, staffName: staff.name };
       }
       this.closeEnroll();
     }
 
     const owner = this.cardOwnerAt(uid, time);
     if (!owner) return { status: 'unknownCard' };
-    if (!owner.active) return { status: 'inactiveStaff', staffName: owner.name };
+    if (!owner.active) return { status: 'inactiveStaff', staffId: owner.id, staffName: owner.name };
     const r = this.addMovement({
       staff: owner, time, source: 'card', queued: scan.queued === true, uid,
       scanId: scan.scanId, deviceId: this.device.deviceId, deviceTime,
     });
     return {
       status: r.duplicate ? 'duplicate' : 'recorded',
+      staffId: owner.id,
       staffName: owner.name,
       direction: r.movement.direction,
       recordedAt: iso(r.movement.time),
@@ -531,13 +643,13 @@ export class Core extends EventEmitter {
   snapshotData() {
     const now = this.now();
     const today = istanbulDay(now);
-    const names = new Map(this.data.staff.map((s) => [s.id, s.name]));
+    const names = new Map([...this.data.archivedStaff, ...this.data.staff].map((s) => [s.id, s.name]));
     return {
       now,
       today,
       pairCodes: this.activePairCodes().map((c) => ({ code: c.code, expiresMs: c.expiresMs, deviceName: c.deviceName })),
       staff: this.data.staff.map((s) => ({
-        ...s, card: this.currentCard(s.id), status: this.staffStatus(s.id, today),
+        ...s, card: this.currentCard(s.id), cards: this.rosterStaff().find((x) => x.id === s.id)?.cards ?? [], status: this.staffStatus(s.id, today),
       })),
       movementsToday: this.movements({ day: today }).reverse(),
       timeUnknown: this.data.timeUnknownScans.slice(-20).reverse(),

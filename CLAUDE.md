@@ -15,8 +15,10 @@ Oturum başında oku: `docs/DURUM.md` (güncel durum, sıradaki işler, bilinen 
 |---|---|
 | `docs/` | PRD, DURUM, sözleşme v1, `PANEL-DEVIR.md` (panel projesine devir) |
 | `firmware/cihaz/` | Gerçek cihaz yazılımı (PlatformIO, ortamlar `dev` / `release`); `icons/` tasarım SVG → A8 (`node extract_icons.mjs`, `make_icons.mjs`), `fonts/build_fonts.ps1` |
+| `firmware/cihaz/assets/` | Doğum günü şarkısı MP3 (telifli, `.gitignore`'da, repoya girmez); `tone_clips.h` `CLIP_SARKI` buradan üretilir (`README.txt`) |
 | `firmware/tests/kuyruk-guc-testi/` | Kuyruk güç kesintisi testi (eski platform, `espressif32@7.1.0`) |
 | `firmware/tests/ds3231-testi/` | Bağımsız DS3231 hız testi (RTClib 2.1.4, cihazla aynı platform ve bölüm tablosu) |
+| `firmware/tests/ses-testi/` | Ses dinleme testi (MAX98357A; seri tuşlarla bip ve konuşma kayıtları, `v N` ses seviyesi); cihazdaki kayıtlar `firmware/cihaz/src/tone_clips.h` |
 | `firmware/tests/web-yukleme/` | Tarayıcıdan USB yükleme testi (ESP Web Tools 10.4.0; `kopyala.ps1`, `node serve.mjs`, localhost:8090) |
 | `firmware/tests/ekran-testi/` | Ekran testleri (fontlar, ikon yolları, klavye, QR, panel register'ı seri komutla; `src/fonts/*.c` üretilir: `assets/build_fonts.ps1`) |
 | `tools/mock-server/` | Sahte sunucu (Node.js 22 + `ws`): `npm start`, `npm run sim`, `npm test` |

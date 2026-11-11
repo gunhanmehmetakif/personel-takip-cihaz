@@ -1,6 +1,7 @@
 #include "settings.h"
 #include <Preferences.h>
 #include <string.h>
+#include "roster.h"
 
 Settings g_set;
 
@@ -75,6 +76,7 @@ void settings_save_wifi()
 
 void settings_save_server()
 {
+  roster_clear();
   Preferences p;
   if (!p.begin(NS, false)) return;
   putStr(p, "server", g_set.server);
@@ -97,6 +99,7 @@ void settings_save_pairing()
 
 void settings_clear_pairing()
 {
+  roster_clear();
   g_set.deviceId[0] = g_set.deviceName[0] = g_set.token[0] = g_set.qrSecret[0] = 0;
   g_set.wsUrl[0] = g_set.qrBaseUrl[0] = 0;
   g_set.stateVersion = 0;
@@ -112,6 +115,7 @@ void settings_clear_pairing()
 
 bool settings_clear_all()
 {
+  roster_clear();
   Preferences p;
   bool ok = p.begin(NS, false) && p.clear();
   p.end();

@@ -35,7 +35,7 @@ static void help()
   Serial.println("komutlar: wifi <ssid> | server <url> | pair <8 hane> | unpair | status | wsstest <wss url>");
   Serial.println("          a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
   Serial.println("          admin ac | admin pin|pinyanlis|menu|onay|yeniden|sifirla (sahte kancalar)");
-  Serial.println("          mem | ui open|close enroll|result|identify|setup|wifi|pair|server | vitrin [1|2|3|kapat] | tampon <satir> <1|2> (yalniz dev)");
+  Serial.println("          mem | ui open|close enroll|result|identify|setup|wifi|pair|server | vitrin [1|2|3|kapat] | tampon <satir> <1|2> | bday [stop] (yalniz dev)");
 #else
   Serial.println("komutlar: status | a (kuyrugu onayla) | t / e (bip) | T2026-11-05 14:30:00 (DS3231 ayarla)");
 #endif
@@ -265,6 +265,19 @@ static void process_line(char *line)
     else if (strcmp(a, "bolge") == 0) board_set_canvas(false);
     Serial.printf("itme: %s (itme tam | itme bolge)\n", board_canvas() ? "tam kare (canvas)" : "bolge");
   }
+  else if (strcmp(line, "bday") == 0)
+  {
+    if (strcmp(a, "stop") == 0)
+    {
+      tone_stop();
+      Serial.println("bday: durduruldu");
+    }
+    else
+    {
+      Serial.println("bday: sarki (bday stop ile durdurulur)");
+      tone_play(TONE_BIRTHDAY);
+    }
+  }
 #endif
   else if (strcmp(line, "help") == 0) help();
   else if (strcmp(line, "a") == 0 && s_queueOk)
@@ -272,7 +285,9 @@ static void process_line(char *line)
     int n = queue_ack(queue_unacked(), nullptr);
     Serial.printf("queue: %d kayit onaylandi, bekleyen=%u\n", n, (unsigned)queue_unacked());
   }
-  else if (strcmp(line, "t") == 0) tone_play(TONE_OK);
+  else if (strcmp(line, "t") == 0) tone_play(TONE_READ);
+  else if (strcmp(line, "i") == 0) tone_play(TONE_IN);
+  else if (strcmp(line, "o") == 0) tone_play(TONE_OUT);
   else if (strcmp(line, "e") == 0) tone_play(TONE_ERR);
   else if (line[0] == 'T' && line[1] >= '0' && line[1] <= '9') set_rtc(line + 1);
   else

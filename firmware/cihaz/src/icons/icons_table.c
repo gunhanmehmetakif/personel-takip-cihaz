@@ -4,6 +4,8 @@
 const icon_entry_t icons_table[] = {
   { "backspace_20", &img_backspace_20 },
   { "backspace_22", &img_backspace_22 },
+  { "bird_40", &img_bird_40 },
+  { "cake_44", &img_cake_44 },
   { "card_18", &img_card_18 },
   { "card_20", &img_card_20 },
   { "card_off_36", &img_card_off_36 },

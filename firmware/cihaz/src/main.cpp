@@ -19,6 +19,7 @@
 #include "nfc.h"
 #include "qr.h"
 #include "queue.h"
+#include "roster.h"
 #include "session.h"
 #include "settings.h"
 #include "timekeeper.h"
@@ -184,6 +185,7 @@ void setup()
   admin_glue_begin();
 
   settings_load();
+  roster_load();
   time_begin();
   queue_setup();
   session_begin(s_bootId, s_queueOk);

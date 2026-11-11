@@ -4,6 +4,7 @@
 #include <esp_mac.h>
 #include "board.h"
 #include "queue.h"
+#include "roster.h"
 #include "settings.h"
 #include "timekeeper.h"
 #include "tone.h"
@@ -32,6 +33,7 @@ static uint32_t s_rebootAt, s_unpairAt;
 static uint32_t s_identUntil, s_nextBeep;
 static bool s_protoBlocked;  // server closed with 4426 and no welcome since
 static bool s_maintenance;   // queue maintenance screen is up (it owns SCR_INFO)
+static bool s_rosterIssue;
 static int s_lastBelowMin = -1;
 
 struct Inflight
@@ -102,11 +104,12 @@ static void send_json(const char *type, const char *text, const char *summary)
 
 static void scan_id(char *out, size_t cap, uint32_t boot, uint32_t seq) { snprintf(out, cap, "%u-%06u", (unsigned)boot, (unsigned)seq); }
 
-static void show(ResultKind kind, const char *name = "", const char *time = "")
+static void show(ResultKind kind, const char *name = "", const char *time = "", bool birthday = false)
 {
   ResultView v;
   memset(&v, 0, sizeof(v));
   v.kind = kind;
+  v.birthday = birthday;
   snprintf(v.name, sizeof(v.name), "%s", name);
   snprintf(v.time, sizeof(v.time), "%s", time);
   ui_show_result(v, (uint32_t)g_set.resultScreenSec * 1000u);
@@ -320,7 +323,7 @@ static void send_hello()
   else snprintf(devTime, sizeof(devTime), "null");
   char text[512];
   snprintf(text, sizeof(text),
-           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\"],"
+           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\",\"localRoster\"],"
            "\"deviceTime\":%s,\"timeSynced\":%s,\"bootId\":%u,\"queueLength\":%u,\"stateVersion\":%u,"
            "\"rssi\":%d,\"localIp\":\"%s\"}}",
            HW_MODEL, FW_VERSION, devTime, time_synced() ? "true" : "false", (unsigned)s_bootId,
@@ -497,7 +500,12 @@ static void on_scan_result(const cJSON *d)
     char tm[8];
     const char *ra = jstr(d, "recordedAt");
     hhmm(ra ? iso_to_unix(ra) : 0, tm, sizeof(tm));
-    show(dir && strcmp(dir, "out") == 0 ? RES_OUT : RES_IN, staff ? staff : "", tm);
+    bool out = dir && strcmp(dir, "out") == 0;
+    // Birthday greeting: display only, entries ("in") of a fresh "recorded" result, once per person per day.
+    const char *sidStaff = jstr(d, "staffId");
+    bool bday = dir && strcmp(dir, "in") == 0 && strcmp(status, "recorded") == 0 && sidStaff && roster_birthday_claim(sidStaff);
+    show(out ? RES_OUT : RES_IN, staff ? staff : "", tm, bday);
+    tone_play(out ? TONE_OUT : (bday ? TONE_BIRTHDAY : TONE_IN));
   }
   else if (strcmp(status, "unknownCard") == 0)
   {
@@ -581,8 +589,36 @@ static void on_checkin(const cJSON *d)
   Serial.printf("ws << checkin %s %s %s\n", name ? name : "?", dir ? dir : "?", src ? src : "?");
   char tm[8];
   hhmm(at ? iso_to_unix(at) : 0, tm, sizeof(tm));
-  show(dir && strcmp(dir, "out") == 0 ? RES_OUT : RES_IN, name ? name : "", tm);
-  tone_play(TONE_OK);
+  bool out = dir && strcmp(dir, "out") == 0;
+  const char *sidStaff = jstr(d, "staffId");
+  bool bday = dir && strcmp(dir, "in") == 0 && sidStaff && roster_birthday_claim(sidStaff);
+  show(out ? RES_OUT : RES_IN, name ? name : "", tm, bday);
+  tone_play(out ? TONE_OUT : (bday ? TONE_BIRTHDAY : TONE_IN));
+}
+
+static void on_roster(const char *type, const cJSON *d)
+{
+  RosterResult result = !cJSON_IsObject(d) ? ROSTER_INVALID
+                        : strcmp(type, "rosterSnapshot") == 0 ? roster_snapshot(d) : roster_delta(d);
+  const cJSON *v = cJSON_IsObject(d) ? cJSON_GetObjectItemCaseSensitive(d, "version") : nullptr;
+  char version[16];
+  if (cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= 4294967295.0 &&
+      v->valuedouble == (double)(uint32_t)v->valuedouble)
+    snprintf(version, sizeof(version), "%u", (unsigned)(uint32_t)v->valuedouble);
+  else snprintf(version, sizeof(version), "?");
+  const char *outcome = result == ROSTER_OK ? "ok" : result == ROSTER_OLD ? "old"
+                        : result == ROSTER_SYNC ? "sync" : result == ROSTER_INVALID ? "invalid" : "storeError";
+  Serial.printf("ws << %s v%s %u kisi %s\n", type, version, (unsigned)roster_count(), outcome);
+  if (result == ROSTER_OK) s_rosterIssue = false;
+  else if (result == ROSTER_SYNC) send_json("rosterSync", "{\"t\":\"rosterSync\",\"d\":{}}", "");
+  else if (result == ROSTER_INVALID || result == ROSTER_STORE_ERROR)
+  {
+    s_rosterIssue = true;
+    const char *message = result == ROSTER_INVALID ? "Invalid roster data" : "Roster storage failed";
+    char reply[128];
+    snprintf(reply, sizeof(reply), "{\"t\":\"rosterError\",\"d\":{\"code\":\"invalidRoster\",\"message\":\"%s\"}}", message);
+    send_json("rosterError", reply, outcome);
+  }
 }
 
 static void on_text(const char *text)
@@ -596,6 +632,7 @@ static void on_text(const char *text)
   const char *t = jstr(root, "t");
   const cJSON *d = cJSON_GetObjectItemCaseSensitive(root, "d");
   if (!t) Serial.println("ws << (t alani yok)");
+  else if (strcmp(t, "rosterSnapshot") == 0 || strcmp(t, "rosterDelta") == 0) on_roster(t, d);
   else if (!cJSON_IsObject(d)) Serial.printf("ws << %s (d yok)\n", t);
   else if (strcmp(t, "welcome") == 0)
   {
@@ -623,6 +660,11 @@ static void on_text(const char *text)
   else if (strcmp(t, "scanResult") == 0) on_scan_result(d);
   else if (strcmp(t, "checkin") == 0) on_checkin(d);
   else if (strcmp(t, "command") == 0) on_command(d);
+  else if (strcmp(t, "rosterError") == 0)
+  {
+    s_rosterIssue = true;
+    Serial.println("ws << rosterError");
+  }
   else if (strcmp(t, "error") == 0)
   {
     const char *code = jstr(d, "code");
@@ -831,6 +873,7 @@ static void update_screen()
   if (s_revoked) ui_set_notice(NOTICE_ERROR, T_NOTICE_REVOKED);
   else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, T_NOTICE_NO_WIFI);
   else if (!g_set.paired) ui_set_notice(NOTICE_WARN, s_pairing ? T_NOTICE_PAIRING : T_NOTICE_UNPAIRED);
+  else if (s_rosterIssue) ui_set_notice(NOTICE_ERROR, T_NOTICE_ROSTER);
   else ui_set_notice(NOTICE_IDLE, T_NOTICE_IDLE);
 
   if (s_enr.active)
@@ -874,7 +917,7 @@ void session_tick()
     if ((int32_t)(now - s_identUntil) >= 0) s_identUntil = 0;
     else if ((int32_t)(now - s_nextBeep) >= 0)
     {
-      tone_play(TONE_OK);
+      tone_play(TONE_READ);
       s_nextBeep = now + 800;
     }
   }

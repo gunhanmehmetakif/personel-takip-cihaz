@@ -1,11 +1,16 @@
-# Cihaz ↔ Sunucu Sözleşmesi — v1
+# Cihaz ↔ Sunucu Sözleşmesi — v2
 
 Personel takip cihazı (JC4827W543 + PN532) ile Kodbox sunucusu arasındaki **tek** sözleşme.
 Cihaz bu belgeye göre yazılır; panel (`kodbox_entegre`) bu belgeye göre uygular.
-v1, cihaz yazılımının ve sahte sunucunun (`tools/mock-server`) uyduğu sürümdür; panel projesine kopyalanır.
-Kırıcı değişiklik yolu değiştirir (`/api/device/v2/...`); yeni alan eklemek kırıcı değildir (bilinmeyen alanlar yok sayılır).
+v2 belgesi, `localRoster` yeteneğiyle görüşülen ek mesajları ve `staffId` alanını tanımlar. Mevcut eşleştirme ve WebSocket yolları `/api/device/v1/...` olarak kalır: yeni mesajlar yalnız yeteneği bildiren cihaza gönderilir, ek alanlar kırıcı değildir. Eski cihazlar v1 akışını kullanmaya devam eder. Kırıcı bir protokol değişikliği olursa yol `/api/device/v2/...` olur.
 
 Gerekçeler: `docs/PRD.md` §6 ve §8 (karar kaydı).
+
+## v1 → v2 eklemeleri
+
+- `hello.capabilities` içinde isteğe bağlı `localRoster`; destekleyen cihaza `welcome` sonrasında tam `rosterSnapshot`, değişikliklerde `rosterDelta` gönderilir (§2.11). Eski cihaza bu mesajlar gönderilmez.
+- `scanResult` ve `checkin` içine `staffId` eklenir; mevcut `staffName` ve `direction` korunur.
+- Yeni firmware saat öğrenmeden normal veya tanımlama okutması kabul etmez; yeni saatsiz kuyruk kaydı yazmaz. Eski `timeUnknown` kayıtlarının gönderim ve red davranışı korunur.
 
 ## v0 → v1 değişiklikleri
 
@@ -114,7 +119,7 @@ Cihaz bağlanır bağlanmaz **ilk mesaj olarak** `hello` gönderir:
 } }
 ```
 
-`capabilities` (v1 kümesi): `"nfc"` (kart okuyucu), `"qr"` (ekranda QR gösterebilir), `"audio"` (ses). Sunucu `qr` yoksa o
+`capabilities` (v1 kümesi): `"nfc"` (kart okuyucu), `"qr"` (ekranda QR gösterebilir), `"audio"` (ses). v2'de isteğe bağlı `"localRoster"` eklenir. Sunucu `qr` yoksa o
 cihaz için QR girişini kapalı sayar (telefon `qrDisabled` alır). Bilinmeyen yetenek adları yok sayılır.
 
 Sunucu `welcome` ile cevap verir (tam durum dahil):
@@ -189,14 +194,13 @@ Kart tanımlama modunda:
 - **Rastgele UID gönderilmez:** 4 baytlık ve ilk baytı `0x08` olan UID'ler (telefonlar, bazı kartlar her dokunuşta
   yeni UID üretir) cihazda reddedilir; `scan` mesajı oluşmaz, kuyruğa yazılmaz, ekranda "Bu kart kullanılamaz"
   görünür. Sunucu yine de böyle bir UID alırsa `rejected` döner.
-- Saat alınamadıysa `scannedAt: null` gönderilmez; okutma kuyrukta bekler, saat alınınca
-  `scannedAt = senkronZamanı − (senkronUptime − uptimeMs)` ile doldurulur. Saat alınmadan cihaz yeniden başladıysa
-  okutma `scannedAt: null, timeUnknown: true` ile gönderilir (sunucu kaydı hareket olarak yazmaz, yöneticiye gösterir).
+- Yeni firmware NTP veya `welcome` ile saat öğrenmeden normal ya da tanımlama okutmasını kabul etmez ve kuyruğa yeni saatsiz kayıt yazmaz. RTC kullanılmaz. Önceki firmware'in kuyruğunda bulunan saatsiz okutmaların `bootId`/`uptimeMs` ile aynı açılışta zamanının hesaplanması ve yeniden başlatma sonrası `scannedAt: null, timeUnknown: true` olarak gönderilmesi değişmez; sunucu bunları hareket olarak yazmaz, yöneticiye gösterir. Kuyruktaki diğer eski kayıtlar da aynen gönderilir.
 
 ```json
 { "t": "scanResult", "d": {
   "scanId": "412-000127",
   "status": "recorded",
+  "staffId": "st1",
   "staffName": "Ahmet Yılmaz",
   "direction": "in",
   "recordedAt": "2026-11-05T06:00:05Z"
@@ -223,6 +227,7 @@ Kurallar:
 - **Kart sahibi:** kart, hareket zamanında kime tanımlıysa ona yazılır (kart geçmişine göre).
 - **Tanımlama modu:** yalnız `queued: false` okutma tanımlama sayılır; kuyruktan gelen okutma hiçbir zaman tanımlama değildir.
 - **Zaman aşımı:** cihaz 3 sn içinde `scanResult` alamazsa "Kaydedildi" gösterir, okutmayı kuyruğa alır (aynı `scanId`).
+- **Yerel sonuç:** Cihaz yerel listeyle ad ve yön gösterecekse, sonucu ancak okutma kuyruk flash'ına başarıyla yazıldıktan sonra gösterir. Liste yoksa saat mevcutken eski sunucu bekleme ekranı akışı kullanılabilir; saat yoksa hiçbir normal/tanımlama okutması kabul edilmez.
 - **Zaman kuralı (7 gün / 5 dk):** yalnız `queued: true` okutmaya uygulanır (`queued: false`'ta hareket zamanı sunucu saatidir).
 - **`timeUnknown: true`:** `rejected` (mesajla) döner, hareket yazılmaz, yöneticiye gösterilir.
 - **60 sn çift okuma:** aynı personelin zamanda **önce ya da sonra** 60 sn'den yakın hareketi varsa (geç gelen kuyruk okutması
@@ -244,9 +249,44 @@ Kurallar:
 ### 2.7 Telefonla giriş bildirimi — `checkin` (sunucu → cihaz)
 
 ```json
-{ "t": "checkin", "d": { "staffName": "Ayşe Demir", "direction": "in", "at": "2026-11-05T06:02:10Z", "source": "qr" } }
+{ "t": "checkin", "d": { "staffId": "st2", "staffName": "Ayşe Demir", "direction": "in", "at": "2026-11-05T06:02:10Z", "source": "qr" } }
 ```
 Cihaz sonuç ekranını gösterir. Geçici bildirimdir; cihaz o an bağlı değilse tekrar gönderilmez.
+v2'de `d.staffId` de bulunur (ör. `"st2"`); `staffName` ve `direction` korunur. `scanResult` için de aynı kimlik alanı geçerlidir. Cihaz RAM'deki yerel yön gösterimini bu sunucu sonuçlarıyla düzeltebilir; `scanResult` her zaman son sözdür.
+
+### 2.11 Yerel personel listesi — `localRoster`
+
+Yalnız `hello.capabilities` içinde `localRoster` bildiren cihaza `welcome` hemen ardından tam liste gönderilir. Liste yalnız kimlik, ad, aktiflik ve kart UID'lerini içerir; günlük hareket alanı içermez. Sunucu her bağlantıda güncel tam listeyi otorite sayar. Yeniden başlatılan sunucunun daha düşük sürümlü tam listesi de kabul edilir; bundan sonra eski delta uygulanmaz.
+
+```json
+{ "t": "rosterSnapshot", "d": { "version": 4, "staff": [
+  { "id": "st1", "name": "Ahmet Yılmaz", "active": true, "cards": ["04A1B2C3D4E5F6"] }
+] } }
+```
+
+Kişi nesnesinde isteğe bağlı `"birthday": "MM-DD"` (ör. `"03-15"`) alanı bulunabilir. Yalnız gün/ay taşınır, **yıl yoktur** (veri azaltma). Alan yoksa ya da boş string ise kutlama yoktur; sunucu boş alanı hiç göndermez (`rosterSnapshot`, `rosterDelta.upsert`). Alan kırıcı değildir: eski cihaz bilmediği alanı yok sayar. Geçerlilik: ay `01-12`, gün o ayın gün sayısı içinde (Şubat için `29`'a kadar geçerli); `3-5`, `13-01`, `02-30`, `abc` geçersizdir. Geçersiz değeri sunucu doğrulamada reddeder (atomik), cihaz da snapshot/deltayı geçersiz sayar (önceki geçerli cache korunur). Doğum günü yalnız değişirse de o kişi için delta üretilir. Alan kişi başına ~19 bayt ekler; tipik kayıt (kısa kimlik, ~20 karakterlik ad, 1 kart, doğum günü) ~105 bayttır, 32 kişi 3584/4096 sınırına sığar ama sınıra yaklaşır.
+
+Boş `staff: []` geçerlidir. `id` en fazla 31, `name` en fazla 63 UTF-8 bayttır; en fazla 32 kişi ve kişi başına 4 UID bulunur. UID 4/7/10 baytlık büyük harf hex biçimindedir; 4 baytlı `08` ile başlayan rastgele UID yasaktır. Kimlikler tekildir, UID yalnız tek kişiye aittir. `{version,staff}` JSON temsili UTF-8 olarak en fazla 3584 bayt, her WebSocket mesajı en fazla 4096 bayttır. Bu sınırlar 150 kişi kapasitesi iddiası değildir. Tüm liste geçerli olmadan cihaz değişikliği uygulamaz; geçersiz veya kapasiteyi aşan mesaj sessizce kesilmez. Cihaz liste sorunu gösterir ve önceki geçerli cache'i korur. Sunucu da snapshot depolama sınırını aşan veriyi göndermek yerine `rosterError` yollar.
+
+Yönetim panelinde ad, aktiflik veya kart değişince sunucu ardışık sürümlü delta yollar:
+
+```json
+{ "t": "rosterDelta", "d": { "baseVersion": 4, "version": 5,
+  "upsert": [{ "id": "st1", "name": "Ahmet Yılmaz", "active": false, "cards": [] }],
+  "removed": ["st2"] } }
+```
+
+`upsert` tam kişi nesneleridir. Kart A kişisinden B kişisine geçerse ikisi tek atomik deltada yer alır. Personel silme `removed` ile desteklenir. Cihaz yalnız `baseVersion` kendi sürümüne eşitse ve `version = baseVersion + 1` ise deltanın tamamını doğrulayıp uygular; eski/tekrar delta yok sayılır. Sürüm uyuşmazlığında `{ "t": "rosterSync", "d": {} }` gönderir; sunucu tam `rosterSnapshot` döndürür. Değişiklik yoksa kalıcı cache yeniden yazılmaz. Liste/çerçeve hatasında `{ "t": "rosterError", "d": { "code": "invalidRoster", "message": "..." } }` gönderilir ve cihaz sorunu gösterir. Sunucu 4096 baytı aşan roster mesajı göndermez; sahte yönetim geçersiz değişikliği atomik reddeder.
+
+Yerel yön yalnız RAM gösterimidir: Europe/Istanbul gününde kişi başına ilk okutma `in`, sonraki `out`; 60 saniye içindeki tekrar yönü değiştirmez. Açılışta ve gün değişince sıfırlanır. Günlük geçmiş çekme veya senkronizasyon mesajı yoktur. Bu nedenle aynı gün reset sonrasında ilk yerel yön sunucudaki yönden farklı olabilir; sonraki `scanResult` ve QR `checkin` içindeki `staffId`/`direction` RAM gösterimini düzeltebilir. Gecikme ölçümü yapılmaz.
+
+#### Doğum günü kutlaması
+
+- Europe/Istanbul gününün gün/ayı kişinin `birthday` değeriyle eşleşirse, kişi başına o günün **ilk girişinde** (çıkışta değil) kutlama ekranı ve ses gösterilir. Aynı gün tekrar girişte kutlama tekrarlanmaz (yalnız RAM; açılışta ve gün değişince sıfırlanır).
+- Saat bilinmiyorsa kutlama yapılmaz.
+- 29 Şubat doğum günü artık yıl değilse 28 Şubat'ta kutlanır.
+- Kutlama iş kararı değildir; kayıt, kuyruk ve sunucu akışını etkilemez.
+- Cihaz kişiyi `staffId` ile listeden bulur; bu yüzden kutlama için v2 `staffId` içeren `scanResult` / `checkin` gerekir. `staffId` yoksa kutlama yapılmaz.
 
 ### 2.8 Komutlar — `command` → `ack`
 

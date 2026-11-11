@@ -106,6 +106,11 @@ export function createApp(opts = {}) {
 
   core.on('change', scheduleBroadcast);
   core.on('state', () => { if (conn?.hello) sendTo(conn, 'state', core.publicState()); });
+  core.on('roster', (delta) => {
+    if (!conn?.localRoster) return;
+    if (Buffer.byteLength(JSON.stringify({ t: 'rosterDelta', d: delta }), 'utf8') <= MAX_FRAME) sendTo(conn, 'rosterDelta', delta);
+    else sendRosterSnapshot(conn);
+  });
   core.on('reset', () => {
     pairAttempts.clear();
     commands.length = 0;
@@ -119,6 +124,16 @@ export function createApp(opts = {}) {
     const text = JSON.stringify(id ? { t, id, d } : { t, d });
     log('out', t, text);
     c.ws.send(text);
+  }
+
+  function sendRosterSnapshot(c) {
+    if (!c?.localRoster) return;
+    const roster = core.rosterSnapshot();
+    const error = core.validateRoster(roster.staff, roster.version);
+    if (error || Buffer.byteLength(JSON.stringify({ t: 'rosterSnapshot', d: roster }), 'utf8') > MAX_FRAME) {
+      return sendTo(c, 'rosterError', { code: 'invalidRoster', message: error ?? 'Personel mesajı 4096 baytı aşıyor' });
+    }
+    sendTo(c, 'rosterSnapshot', roster);
   }
 
   function onDeviceConnection(ws, req) {
@@ -193,6 +208,7 @@ export function createApp(opts = {}) {
 
     switch (msg.t) {
       case 'scan': return onScan(c, d, msg.id);
+      case 'rosterSync': if (c.localRoster) sendRosterSnapshot(c); return;
       case 'enrollCancel': core.cancelEnroll(d.sessionId); return;
       case 'report': core.setReport(d); return;
       case 'ack': return onAck(d);
@@ -202,12 +218,14 @@ export function createApp(opts = {}) {
 
   function onHello(c, d, id) {
     c.hello = true;
+    c.localRoster = Array.isArray(d.capabilities) && d.capabilities.includes('localRoster');
     core.setHello(d, c.ip);
     sendTo(c, 'welcome', {
       serverTime: iso(clock.now()),
       deviceName: core.device.deviceName,
       state: core.publicState(),
     }, id);
+    sendRosterSnapshot(c);
   }
 
   function onScan(c, d, id) {
@@ -319,7 +337,7 @@ export function createApp(opts = {}) {
     if (!staff.active) return qrFail(res, 'inactiveStaff');
     if (core.qrAlreadyUsed(staff.id, windowStr)) return qrFail(res, 'replay');
     const r = core.recordQrCheckin(staff, windowStr);
-    sendTo(conn, 'checkin', { staffName: staff.name, direction: r.direction, at: r.at, source: 'qr' });
+    sendTo(conn, 'checkin', { staffId: staff.id, staffName: staff.name, direction: r.direction, at: r.at, source: 'qr' });
     json(res, 200, { ok: true, staffName: staff.name, direction: r.direction, at: r.at, duplicate: r.duplicate });
   }
 
@@ -342,6 +360,7 @@ export function createApp(opts = {}) {
       if (method === 'GET' && p === '/messages') return json(res, 200, messageLog);
       if (method === 'GET' && p === '/scan-results') return json(res, 200, core.data.scanResults);
       if (method === 'GET' && p === '/time-unknown') return json(res, 200, core.data.timeUnknownScans);
+      if (method === 'GET' && p === '/roster') return json(res, 200, core.rosterSnapshot());
 
       if (method !== 'POST' && method !== 'PUT') return json(res, 404, { error: 'Bulunamadı' });
       const body = await readJson(req);
@@ -373,22 +392,26 @@ export function createApp(opts = {}) {
         return json(res, 200, { ok: true });
       }
       if (p === '/staff') {
-        const r = core.addStaff(body.name);
+        const r = core.addStaff(body.name, body.birthday);
         return r.error ? json(res, 400, r) : json(res, 201, r.staff);
+      }
+      if (p === '/roster/change') {
+        const r = core.updateRoster(body);
+        return r.error ? json(res, 400, r) : json(res, 200, r);
       }
       if ((m = /^\/staff\/([\w-]+)\/active$/.exec(p))) {
         const s = core.setStaffActive(m[1], body.active);
-        return s ? json(res, 200, s) : json(res, 404, { error: 'Personel bulunamadı' });
+        return s?.error ? json(res, 400, s) : s ? json(res, 200, s) : json(res, 404, { error: 'Personel bulunamadı' });
       }
       if ((m = /^\/staff\/([\w-]+)\/enroll$/.exec(p))) {
         const r = core.startEnroll(m[1]);
         return r.error ? json(res, 409, r) : json(res, 200, r);
       }
       if ((m = /^\/staff\/([\w-]+)\/assign-card$/.exec(p))) { // test helper: assign without the device
-        if (!core.staffById(m[1])) return json(res, 404, { error: 'Personel bulunamadı' });
+        if (!core.data.staff.some((s) => s.id === m[1])) return json(res, 404, { error: 'Personel bulunamadı' });
         const from = body.from ? Date.parse(body.from) : undefined; // optional backfill for tests
         const r = core.assignCard(String(body.uid ?? '').toUpperCase(), m[1], from);
-        return r.ok ? json(res, 200, r) : json(res, 409, { error: `Kart ${r.conflict.name} üzerinde aktif` });
+        return r.ok ? json(res, 200, r) : json(res, r.conflict ? 409 : 400, { error: r.conflict ? `Kart ${r.conflict.name} üzerinde aktif` : r.error });
       }
       if (p === '/enroll/cancel') { core.cancelEnroll(); return json(res, 200, { ok: true }); }
       if (p === '/faults') {

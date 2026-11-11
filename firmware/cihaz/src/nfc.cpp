@@ -285,7 +285,7 @@ static void onCard(const Target &t, uint32_t now, uint32_t seq)
     card.hasTime = true;
     card.rtcSecs = rtc_to_secs(snap.dt);
   }
-  tone_play(card.randomUid ? TONE_ERR : TONE_OK);
+  tone_play(card.randomUid ? TONE_ERR : TONE_READ);
   Serial.printf("nfc: kart #%u uid=%s sak=%02X atqa=%02X%02X%s\n", (unsigned)seq, card.uidHex, card.sak,
                 card.atqa[0], card.atqa[1], card.randomUid ? " (rastgele uid)" : "");
   post(NFC_EV_CARD);

@@ -89,10 +89,12 @@
     <h2>Personeller</h2>
     <div class="row">
       <input id="staffName" placeholder="Ad soyad" maxlength="60">
+      <input id="staffBirthday" placeholder="Doğum günü AA-GG (ör. 03-15)" maxlength="5" style="max-width:15em">
+      <button id="btnBirthdayToday" title="Bugünün tarihini (İstanbul) yaz">Bugün</button>
       <button id="btnAddStaff" class="primary">Ekle</button>
     </div>
     <div class="scroll"><table>
-      <thead><tr><th>Ad soyad</th><th>Bugün</th><th>Kart UID</th><th>Durum</th><th>Kart işlemi</th></tr></thead>
+      <thead><tr><th>Ad soyad</th><th>Bugün</th><th>Kart UID</th><th>Durum</th><th>Kart işlemi</th><th>Liste işlemi</th></tr></thead>
       <tbody id="staffBody"></tbody>
     </table></div>
   </section>
@@ -230,6 +232,14 @@
     tickCountdowns();
   }
 
+  // Full roster person object (the roster API takes whole persons; birthday must be carried along).
+  function person(s, over) {
+    var p = { id: s.id, name: s.name, active: s.active, cards: s.cards || [] };
+    if (s.birthday) p.birthday = s.birthday;
+    for (var k in over) p[k] = over[k];
+    if (p.birthday === '') delete p.birthday;
+    return p;
+  }
   var STATUS = { inside: ['İçeride', 'ok'], out: ['Çıktı', 'warn'], absent: ['Gelmedi', ''] };
   function renderStaff() {
     var body = $('staffBody'); body.textContent = '';
@@ -249,15 +259,38 @@
         }));
       }
       var tr = h('tr', {}, [
-        h('td', { text: s.name + (s.active ? '' : ' (pasif)') }),
+        h('td', { text: s.name + (s.active ? '' : ' (pasif)') + (s.birthday ? ' [doğum günü ' + s.birthday + ']' : '') }),
         h('td', {}, [h('span', { class: 'pill ' + st[1], text: st[0] })]),
-        h('td', { text: s.card || '-' }),
+        h('td', { text: (s.cards || []).join(', ') || '-' }),
         h('td', {}, [h('button', { text: s.active ? 'Pasif yap' : 'Aktif yap', onclick: function () { api('/staff/' + s.id + '/active', 'POST', { active: !s.active }); } })]),
-        h('td', {}, [h('div', { class: 'row', style: 'margin:0' }, actions)])
+        h('td', {}, [h('div', { class: 'row', style: 'margin:0' }, actions)]),
+        h('td', {}, [h('div', { class: 'row', style: 'margin:0' }, [
+          h('button', { text: 'Adı değiştir', onclick: function () {
+            var name = prompt('Yeni ad soyad', s.name);
+            if (name !== null) api('/roster/change', 'POST', { upsert: [person(s, { name: name.trim() })] });
+          } }),
+          h('button', { text: 'Doğum günü', onclick: function () {
+            var b = prompt('Doğum günü AA-GG (boş = kutlama yok)', s.birthday || '');
+            if (b !== null) api('/roster/change', 'POST', { upsert: [person(s, { birthday: b.trim() })] });
+          } }),
+          h('button', { text: 'Kartları düzenle', onclick: function () {
+            var input = prompt('Kart UID değerleri (virgülle ayırın)', (s.cards || []).join(', '));
+            if (input === null) return;
+            var cards = input.split(',').map(function (x) { return x.trim().toUpperCase(); }).filter(Boolean);
+            var moved = snap.staff.filter(function (other) { return other.id !== s.id && (other.cards || []).some(function (uid) { return cards.includes(uid); }); });
+            var upsert = [person(s, { cards: cards })].concat(moved.map(function (other) {
+              return person(other, { cards: other.cards.filter(function (uid) { return !cards.includes(uid); }) });
+            }));
+            api('/roster/change', 'POST', { upsert: upsert });
+          } }),
+          h('button', { text: 'Sil', class: 'danger', onclick: function () {
+            if (confirm(s.name + ' silinsin mi?')) api('/roster/change', 'POST', { removed: [s.id] });
+          } })
+        ])])
       ]);
       body.appendChild(tr);
     });
-    if (!snap.staff.length) body.appendChild(h('tr', {}, [h('td', { colspan: '5', class: 'muted', text: 'Henüz personel yok.' })]));
+    if (!snap.staff.length) body.appendChild(h('tr', {}, [h('td', { colspan: '6', class: 'muted', text: 'Henüz personel yok.' })]));
     tickCountdowns();
   }
 
@@ -333,7 +366,14 @@
   });
   $('btnAddStaff').addEventListener('click', function () {
     var n = $('staffName').value;
-    api('/staff', 'POST', { name: n }).then(function (r) { if (r.id) $('staffName').value = ''; });
+    var body = { name: n };
+    var b = $('staffBirthday').value.trim();
+    if (b) body.birthday = b;
+    api('/staff', 'POST', body).then(function (r) { if (r.id) { $('staffName').value = ''; $('staffBirthday').value = ''; } });
+  });
+  $('btnBirthdayToday').addEventListener('click', function () {
+    // Europe/Istanbul is UTC+3 year-round
+    $('staffBirthday').value = new Date(Date.now() + 3 * 3600000).toISOString().slice(5, 10);
   });
   $('staffName').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('btnAddStaff').click(); });
   $('btnDrop').addEventListener('click', function () { api('/faults/drop', 'POST', {}); });

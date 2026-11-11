@@ -450,7 +450,7 @@ describe('Kart okutma (§2.6)', { skip: NO_ADMIN }, () => {
 
   it('rastgele UID (4 bayt, 0x08 ile başlar) rejected; 7 baytlık 08... reddedilmez', async () => {
     const { dev } = await bringUp();
-    const staff = await addStaff('Kişi', '08112233');
+    const staff = await addStaff('Kişi');
     const r = await scan(dev, { uid: '08112233' });
     assert.equal(r.status, 'rejected');
     assert.ok(r.message);
@@ -999,5 +999,172 @@ describe('capabilities (§2.4)', { skip: NO_ADMIN }, () => {
     assert.equal(r.status, 403);
     assert.equal((await r.json()).code, 'qrDisabled');
     assert.equal((await movementsOf(staff.id)).length, 0);
+  });
+});
+
+describe('localRoster (§2.11)', { skip: NO_ADMIN }, () => {
+  async function rosterDevice() {
+    const creds = await pairDevice();
+    const dev = await connectRaw(creds);
+    dev.send('hello', helloD({ capabilities: ['nfc', 'qr', 'audio', 'localRoster'] }));
+    await dev.next('welcome');
+    return { creds, dev, roster: await dev.next('rosterSnapshot') };
+  }
+
+  it('capability negotiation and empty snapshot; old device receives no roster', async () => {
+    const { creds, dev, roster } = await rosterDevice();
+    assert.deepEqual(roster, { version: 0, staff: [] });
+    dev.ws.close();
+    await dev.closed();
+    const old = await connectRaw(creds);
+    old.send('hello', helloD());
+    await old.next('welcome');
+    assert.equal(await old.none('rosterSnapshot', 150), true);
+    await addStaff('Yeni Kişi');
+    assert.equal(await old.none('rosterDelta', 150), true);
+  });
+
+  it('rename, active and no-op produce sequential full-person deltas', async () => {
+    const { dev } = await rosterDevice();
+    const s = await addStaff('İlk Ad');
+    const first = await dev.next('rosterDelta');
+    assert.equal(first.baseVersion, 0);
+    assert.deepEqual(first.upsert, [{ id: s.id, name: 'İlk Ad', active: true, cards: [] }]);
+    const changed = await admin('/roster/change', { upsert: [{ id: s.id, name: 'Yeni Ad', active: false, cards: [] }] });
+    assert.equal(changed.status, 200);
+    const delta = await dev.next('rosterDelta');
+    assert.equal(delta.version, 2);
+    assert.deepEqual(delta.upsert, [{ id: s.id, name: 'Yeni Ad', active: false, cards: [] }]);
+    await admin('/roster/change', { upsert: delta.upsert });
+    assert.equal(await dev.none('rosterDelta', 150), true);
+    assert.equal((await admin('/roster')).body.version, 2);
+  });
+
+  it('atomic card reassignment and person removal', async () => {
+    const { dev } = await rosterDevice();
+    const a = await addStaff('A'); await dev.next('rosterDelta');
+    const b = await addStaff('B'); await dev.next('rosterDelta');
+    const uid = '04A1B2C3D4E5F6';
+    assert.equal((await admin('/roster/change', { upsert: [{ id: a.id, name: 'A', active: true, cards: [uid] }] })).status, 200);
+    await dev.next('rosterDelta');
+    const moved = await admin('/roster/change', { upsert: [
+      { id: a.id, name: 'A', active: true, cards: [] },
+      { id: b.id, name: 'B', active: true, cards: [uid] },
+    ] });
+    assert.equal(moved.status, 200);
+    const delta = await dev.next('rosterDelta');
+    assert.equal(delta.upsert.length, 2);
+    assert.deepEqual(delta.upsert.map((s) => s.cards), [[], [uid]]);
+    assert.equal((await admin('/cards')).body.filter((x) => x.uid === uid).length, 2);
+    assert.equal((await admin('/roster/change', { removed: [a.id] })).status, 200);
+    assert.deepEqual((await dev.next('rosterDelta')).removed, [a.id]);
+  });
+
+  it('rosterSync returns current full snapshot after stale base', async () => {
+    const { dev } = await rosterDevice();
+    const s = await addStaff('A');
+    await dev.next('rosterDelta');
+    dev.send('rosterSync', {});
+    const snap = await dev.next('rosterSnapshot');
+    assert.equal(snap.version, 1);
+    assert.equal(snap.staff[0].id, s.id);
+  });
+
+  it('capacity, UTF-8, UID and frame limits reject atomically', async () => {
+    const { dev } = await rosterDevice();
+    const s = await addStaff('A'); await dev.next('rosterDelta');
+    const base = (await admin('/roster')).body;
+    const bad = [
+      { id: 'ğ'.repeat(16), name: 'A', active: true, cards: [] },
+      { id: s.id, name: 'ğ'.repeat(32), active: true, cards: [] },
+      { id: s.id, name: 'A', active: true, cards: ['08112233'] },
+      { id: s.id, name: 'A', active: true, cards: Array(5).fill('04A1B2C3D4E5F6') },
+    ];
+    for (const row of bad) assert.equal((await admin('/roster/change', { upsert: [row] })).status, 400);
+    const many = Array.from({ length: 32 }, (_, i) => ({ id: `new${i}`, name: 'Ş'.repeat(31), active: true, cards: [] }));
+    assert.equal((await admin('/roster/change', { upsert: many })).status, 400);
+    assert.equal((await admin('/roster/change', { upsert: Array.from({ length: 33 }, (_, i) => ({ id: `x${i}`, name: 'A', active: true, cards: [] })) })).status, 400);
+    assert.deepEqual((await admin('/roster')).body, base);
+    assert.equal(await dev.none('rosterDelta', 150), true);
+  });
+
+  it('birthday: shown when set, absent when empty, invalid values rejected', async () => {
+    const { dev } = await rosterDevice();
+    const s = await addStaff('A'); await dev.next('rosterDelta');
+    assert.equal('birthday' in (await admin('/roster')).body.staff[0], false);
+    assert.equal((await admin('/roster/change', { upsert: [{ id: s.id, name: 'A', active: true, cards: [], birthday: '03-15' }] })).status, 200);
+    assert.equal((await dev.next('rosterDelta')).upsert[0].birthday, '03-15');
+    dev.send('rosterSync', {});
+    assert.equal((await dev.next('rosterSnapshot')).staff[0].birthday, '03-15');
+    assert.equal((await admin('/roster/change', { upsert: [{ id: s.id, name: 'A', active: true, cards: [], birthday: '02-29' }] })).status, 200);
+    await dev.next('rosterDelta');
+    // empty string clears the field entirely
+    assert.equal((await admin('/roster/change', { upsert: [{ id: s.id, name: 'A', active: true, cards: [], birthday: '' }] })).status, 200);
+    assert.deepEqual((await dev.next('rosterDelta')).upsert, [{ id: s.id, name: 'A', active: true, cards: [] }]);
+    const base = (await admin('/roster')).body;
+    for (const birthday of ['13-01', '02-30', '3-5', 'abc', '00-10', '04-31', '12-00', 315, null]) {
+      assert.equal((await admin('/roster/change', { upsert: [{ id: s.id, name: 'A', active: true, cards: [], birthday }] })).status, 400, String(birthday));
+    }
+    assert.deepEqual((await admin('/roster')).body, base);
+    assert.equal(await dev.none('rosterDelta', 150), true);
+    const created = await admin('/staff', { name: 'B', birthday: '07-04' });
+    assert.equal(created.status, 201);
+    assert.equal((await dev.next('rosterDelta')).upsert[0].birthday, '07-04');
+    assert.equal((await admin('/staff', { name: 'C', birthday: '99-99' })).status, 400);
+  });
+
+  it('birthday-only change produces a delta', async () => {
+    const { dev } = await rosterDevice();
+    const s = await addStaff('A'); await dev.next('rosterDelta');
+    await admin('/roster/change', { upsert: [{ id: s.id, name: 'A', active: true, cards: [], birthday: '01-02' }] });
+    const d1 = await dev.next('rosterDelta');
+    assert.equal(d1.version, 2);
+    await admin('/roster/change', { upsert: [{ id: s.id, name: 'A', active: true, cards: [], birthday: '01-03' }] });
+    const d2 = await dev.next('rosterDelta');
+    assert.equal(d2.version, 3);
+    assert.deepEqual(d2.upsert, [{ id: s.id, name: 'A', active: true, cards: [], birthday: '01-03' }]);
+    // same value again is a no-op
+    await admin('/roster/change', { upsert: d2.upsert });
+    assert.equal(await dev.none('rosterDelta', 150), true);
+  });
+
+  it('typical 32-person roster with birthdays fits the 3584 / 4096 byte limits', async () => {
+    const { dev } = await rosterDevice();
+    const upsert = Array.from({ length: 32 }, (_, i) => ({
+      id: `st${i + 1}`, name: `Personel Adı Soyadı ${String(i + 1).padStart(2, '0')}`.slice(0, 20), active: true,
+      cards: [`04A1B2C3D4${(i + 1).toString(16).toUpperCase().padStart(4, '0')}`], birthday: '03-15',
+    }));
+    const r = await admin('/roster/change', { upsert });
+    assert.equal(r.status, 200);
+    dev.send('rosterSync', {});
+    const snap = await dev.next('rosterSnapshot');
+    assert.equal(snap.staff.length, 32);
+    assert.ok(Buffer.byteLength(JSON.stringify({ version: snap.version, staff: snap.staff }), 'utf8') <= 3584);
+    assert.ok(Buffer.byteLength(JSON.stringify({ t: 'rosterSnapshot', d: snap }), 'utf8') <= 4096);
+  });
+
+  it('oversized stored roster sends rosterError, not a truncated snapshot', { skip: INPROC }, async () => {
+    const creds = await pairDevice();
+    app.core.data.staff = Array.from({ length: 32 }, (_, i) => ({ id: `st${i + 1}`, name: 'Ş'.repeat(31), active: true }));
+    app.core.data.assignments = app.core.data.staff.flatMap((s, i) => Array.from({ length: 4 }, (_, j) => ({ uid: `04${(i * 4 + j).toString(16).toUpperCase().padStart(12, '0')}`, staffId: s.id, from: T0, to: null })));
+    const dev = await connectRaw(creds);
+    dev.send('hello', helloD({ capabilities: ['nfc', 'localRoster'] }));
+    await dev.next('welcome');
+    assert.equal((await dev.next('rosterError')).code, 'invalidRoster');
+    assert.equal(await dev.none('rosterSnapshot', 150), true);
+  });
+
+  it('scanResult and QR checkin include staffId; legacy scan remains accepted', async () => {
+    const { creds, dev } = await rosterDevice();
+    const staff = await addStaff('Ayşe Demir', '04A1B2C3D4E5F6');
+    await dev.next('rosterDelta'); await dev.next('rosterDelta');
+    assert.equal((await scan(dev, { uid: '04A1B2C3D4E5F6' })).staffId, staff.id);
+    const period = (await deviceState()).state.config.qr.periodSec;
+    const win = qrWindow(nowMs(), period);
+    const tok = `${creds.deviceId}.${win}.${qrSignature(creds.qrSecret, creds.deviceId, win)}`;
+    const r = await fetch(`${BASE}/k/${tok}/checkin`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.1.1.2' }, body: JSON.stringify({ staffId: staff.id }) });
+    assert.equal(r.status, 200);
+    assert.equal((await dev.next('checkin')).staffId, staff.id);
+    assert.equal((await scan(dev, { uid: '04A1B2C3D4E5F6', queued: true, scannedAt: null, extra: { timeUnknown: true } })).status, 'rejected');
   });
 });

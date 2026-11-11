@@ -8,6 +8,8 @@ extern "C" {
 
 LV_IMAGE_DECLARE(img_backspace_20);
 LV_IMAGE_DECLARE(img_backspace_22);
+LV_IMAGE_DECLARE(img_bird_40);
+LV_IMAGE_DECLARE(img_cake_44);
 LV_IMAGE_DECLARE(img_card_18);
 LV_IMAGE_DECLARE(img_card_20);
 LV_IMAGE_DECLARE(img_card_off_36);

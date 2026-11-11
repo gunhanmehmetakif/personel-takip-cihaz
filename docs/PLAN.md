@@ -47,3 +47,31 @@ Dayanak: tasarım envanteri (35 ekran → 39 font, 7 büyük SC font, 22 ikon / 
 | 1.5 | `dev` vitrini (ikonlar, başlıklar, kaydırma + kare/sn) + açılışta eksik harf kontrolü | yeni `ui_showcase.cpp`, `cli.cpp` |
 | 1.6 | Çizim tamponu 40/68/136 satır × tek/çift ölçümü, seçilen değer | `board.cpp` |
 | 1.7 | dev/release derleme, flash + hız DURUM'a | — |
+
+## Yerel sonuç ve saat kapısı (onay 2026-11-07)
+
+Personel kartını okuttuğunda ad ve yön sunucu beklenmeden gösterilir. Yönetici ad, aktiflik veya kart atamasını
+değiştirince sunucu bağlı cihaza liste değişikliğini iter; bağlantı yeniden kurulunca tam liste gönderilir.
+
+1. Sözleşme ve sahte sunucu: kalıcı personel listesi için tam liste, atomik değişiklik ve yeniden eşitleme mesajları;
+   eski okutma protokolü korunur. Liste sınırları ve geçersiz güncelleme davranışı açıkça tanımlanır.
+2. Cihaz: RTC kullanılmaz. Açılışta saat öğrenilmeden okutma kabul edilmez; WiFi/saat bekleme açıklaması gösterilir.
+   Saat bilindikten sonra bağlantı kesilse de okutma sürer. Mevcut kuyruk biçimi, bölüm tablosu, gönderme, tekrar
+   deneme ve onay mekanizması değişmez; eski saatsiz kayıtların gönderim uyumluluğu korunur.
+3. Personel kimliği/adı/aktifliği/kartları kalıcıdır. Kişi başına günlük yön yalnız RAM'de gösterim içindir;
+   kuyruk yazımı başarılı olmadan yön ilerlemez. 60 saniyelik tekrar yön değiştirmez. Günlük geçmiş sorgulaması yoktur;
+   aynı gün yeniden başlatmada yerel gösterim sunucudan farklı olabilir. Sunucu cevapları nihai sonucu taşır.
+4. Derleme ve sahte testler; cihazda saat bilinmeden okutma, normal/tekrar okutma, liste değişikliği, çevrimdışı
+   çalışma ve yeniden açılma denemeleri. PRD, DURUM, BULGULAR ve panel devir belgesi güncellenir.
+
+Gecikme ölçümü kullanıcı kararıyla atlandı. Donanım yüklemesi/testi ve gerçek panel değişiklikleri ayrıca yürütülür.
+
+## Doğum günü kutlaması (onay 2026-11-11) — bitti
+
+1. Sözleşme §2.11: isteğe bağlı `birthday` "AA-GG"; sahte sunucu (yönetimde alan + "Bugün"), testler (75/75); panel devir madde 11.
+2. Cihaz: `roster` alanı okur/saklar, `roster_birthday_claim` (günde bir kez, ilk giriş, saat şartı). Personel listesi
+   bağlantısı tamamlandı: `hello` `localRoster` bildirir, `rosterSnapshot`/`rosterDelta` işlenir (`rosterSync`/`rosterError`),
+   açılışta `roster_load`.
+3. Ekran: 4 evreli 13,5 sn kutlama (`ui.cpp` `BDAY_*` sabitleri), `img_cake_44`, `img_bird_40`; dokununca kapanır.
+4. Ses: şarkının tamamı `CLIP_SARKI` (PSRAM tamponu 224.000 kare), `tone_stop()`, yeni ses çalanı keser.
+5. Kartta denendi: `ui demo dogumgunu` + `bday`, sahte sunucuda gerçek kart okutması (kullanıcı: "çalıştı").
