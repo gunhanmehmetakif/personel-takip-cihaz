@@ -1,6 +1,6 @@
 # Sahte sunucu (C0)
 
-Personel takip cihazı için `docs/cihaz-api-sozlesmesi.md` (v3) sözleşmesini uygulayan geliştirme sunucusu. HTTP/WS cihaz yolları `/api/device/v1/...` olarak kalır. v3 davranışı (liste, `dayState`, `today`, yerel sonuç kuralları) yalnız `hello.capabilities` içinde `localResult` bildiren cihaza uygulanır; bildirmeyen cihaz v1 akışında kalır (liste, `dayState`, `today` almaz; `timeUnknown` eski yolu çalışır). v2 `localRoster` yeteneği kaldırıldı.
+Personel takip cihazı için `docs/cihaz-api-sozlesmesi.md` (v3) sözleşmesini uygulayan geliştirme sunucusu. HTTP/WS cihaz yolları `/api/device/v1/...` olarak kalır. v3 davranışı (liste, `dayState`, `today`, yerel sonuç kuralları) yalnız `hello.capabilities` içinde `localResult` bildiren cihaza uygulanır; bildirmeyen cihaz v1 akışında kalır (liste, `dayState`, `today` almaz; `timeUnknown` eski yolu çalışır). v2 `localRoster` yeteneği kaldırıldı. `events` yeteneği (§2.13) bildiren cihazdan `events` kabul edilir (`(deviceId, boot, id)` ile tekilleştirilir, cihaz başına son 500 olay, her mesaja `eventsAck`); yeteneği bildirmeyenin `events` mesajı bilinmeyen tür gibi yok sayılır.
 Cihaz yazılımı bu sunucuya karşı geliştirilir; panel (`kodbox_entegre`) aynı testlerle doğrulanır.
 
 Node.js 22, tek bağımlılık `ws`. Kalıcılık `data.json` (gitignore'da).
@@ -129,6 +129,7 @@ oluştur, kart ata, eşleştirme kodu üret) isterse `admin()` yardımcısı de�
 | `GET /unknown-scans` | Tanımsız okutmalar (`resolved` doluysa işlenmiş) |
 | `POST /unknown-scans/:id/assign` `{staffId}` | Kartı kişiye atar, okutmayı özgün zamanıyla hareket yapar; `dayState` tetikler. Kart başka aktif kişideyse ya da kişi pasifse 400 |
 | `GET /mismatches` | `shownDirection` sunucunun yönüyle farklı çıkan okutmalar (günlükte `mismatch` olayı) |
+| `GET /events?deviceId=` | Cihazın olay günlüğü (§2.13, son 500, yeni → eski); `deviceId` verilmezse eşleşmiş cihaz |
 | `POST /unpair` `{force?}` | Komut gönderir; çevrimdışıysa ya da `force` ile token'ı hemen geçersiz kılar |
 | `POST /staff` `{name, birthday?}` | Personel ekler (`birthday` isteğe bağlı `MM-DD`; geçersizse 400) |
 | `GET /roster` | `{version,staff}` tam yerel liste |

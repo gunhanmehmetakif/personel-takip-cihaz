@@ -48,6 +48,7 @@
   X(T_NOTICE_TIME, b600_23, "Saat bekleniyor") \
   X(T_NOTICE_ROSTER, b600_23, "Personel listesi hatası") \
   X(T_NOTICE_ROSTER_WAIT, b600_23, "Personel listesi bekleniyor") \
+  X(T_NOTICE_NFC, b600_23, "Kart okuyucu çalışmıyor") \
   X(T_NOTICE_QUEUE_OLD_FMT, b600_23, "Kayıtlar %u gündür gönderilemedi") \
   X(T_IDLE_SUB_ONLINE, b400_15, "ya da QR'ı telefonla tarayın") \
   X(T_IDLE_SUB_OFFLINE, b400_15, "Kartla giriş çalışıyor, kayıt saklanır") \

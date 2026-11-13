@@ -1,60 +1,117 @@
 # Panel devri: cihaz tarafını Kodbox paneline bağlama
 
 Bu dosya panel projesinde (`C:\Users\MehmetAkif\projeler\kodbox_entegre`) çalışacak yapay zekâya verilir.
-Cihaz yazılımı bitti ve sahte sunucuya karşı doğrulandı (2026-11-07). Panelin görevi, sahte sunucunun yaptığını
-gerçek veritabanı ve kullanıcı arayüzüyle yapmak.
+Cihaz yazılımı **0.4.0 (sözleşme v3, yerel öncelikli)** sahte sunucuya karşı ve kartta doğrulandı (2026-11-11).
+Panelin görevi, sahte sunucunun yaptığını gerçek veritabanı ve kullanıcı arayüzüyle yapmak.
 
 Not: eski `kodbox-entegre` (tireli) klasörü kullanılmaz, eski sistemden veri ya da kod alınmaz.
+
+## v3'te değişen düşünce (önce bunu anla)
+
+- **Cihaz sonucu kendisi gösterir.** Kart okutulunca cihaz kaydı kendi kuyruğuna yazar, adı ve GİRİŞ/ÇIKIŞ'ı kendi
+  personel listesinden ve kendi "günün sayımı"ndan anında gösterir, kaydı arkadan sunucuya yollar. İnternet yokken de
+  böyle çalışır. **Sunucu kaydı yazar ve son sözü söyler** (yön, 60 sn, kart sahibi); cihazın sayımını `today` /
+  `dayState` ile düzeltir.
+- **Cihaz, panelden personel listesi gelmeden kart kabul etmez** ("Liste bekleniyor"). Saat de gelmeden kabul etmez
+  (saat modülü yok; saat NTP'den ya da `welcome`'dan). Yani panel v3 liste mesajlarını göndermezse cihaz kullanılamaz.
+  Eşleştirme sıfırlanınca cihazdaki liste silinir: ilk bağlantıda tam liste mutlaka gitmeli.
+- Mağaza başına **tek cihaz**, liste en çok **50 kişi**, gün **00:00'da** başlar (Europe/Istanbul; gece vardiyası yok).
+- Canlı cevap beklenen tek okutmalar: tanımlama modu ve (bağlıyken) listede olmayan kart.
 
 ## Okunacak kaynaklar (cihaz reposu: `C:\Users\MehmetAkif\claude\personel-takip-sistemi`)
 
 | Kaynak | Ne işe yarar |
 |---|---|
-| `docs/cihaz-api-sozlesmesi.md` (v1) | **Tek doğru kaynak.** Cihaz buna göre yazıldı; çelişkide sözleşme kazanır. Başındaki "v0 → v1 değişiklikleri" ve §4 "Sunucu tarafı yükümlülükler" önce okunur |
-| `tools/mock-server/src/core.js` | İş kuralları: eşleştirme kodu, okutma → giriş/çıkış yönü, 60 sn çift okutma, kuyruklu (`queued`) okutma zaman kuralları, kart tanımlama/çakışma, PIN karması, sürüm (`firmware`) |
-| `tools/mock-server/src/app.js` | HTTP + WebSocket uçları: `POST /api/device/v1/pair`, `wss .../api/device/v1/ws` (Bearer token), mesaj akışı (`hello` → `welcome`, `state`, `scan` → `scanResult`, `checkin`, `command` → `ack`, `report`, `error`), kapatma kodları, telefonla QR giriş sayfası |
-| `tools/mock-server/src/qr.js` | QR imzası doğrulama (HMAC-SHA256, anahtar `qrSecret`'in base64url-çözülmüş 32 baytı) |
-| `tools/mock-server/src/semver.js` | Sürüm karşılaştırma (sayısal x.y.z) |
-| `tools/mock-server/test/contract.test.js` | 65 sözleşme testi (`npm test`). **Kabul ölçütü:** panel bu senaryoların hepsini aynı sonuçla geçmeli; testleri panelin adresine karşı çalışacak şekilde uyarla |
-| `tools/mock-server/README.md` | Seçilen davranışlar ve yönetim sayfası; sahte sunucu nasıl çalıştırılır |
-| `firmware/tests/web-yukleme/` | Tarayıcıdan USB ile yazılım yükleme örneği (ESP Web Tools 10.4.0, `manifest.json`, `bin/`); panelin USB güncelleme sayfasının temeli |
-| `docs/PRD.md` §8 | Ürün kararları (tarihli) |
+| `docs/cihaz-api-sozlesmesi.md` (**v3**) | **Tek doğru kaynak.** Çelişkide sözleşme kazanır. Önce başındaki "v2 → v3 değişiklikleri", sonra §2.4, §2.6, §2.11, §2.12, §2.9 ve §4 |
+| `tools/mock-server/src/core.js` | İş kuralları: eşleştirme, okutma → yön, 60 sn, kuyruk zaman kuralları, kart geçmişi, tanımlama, liste sürümü ve delta, `today` / `dayState`, tanımsız okutmalar ve sonradan atama, elle hareket, rapor uyarıları |
+| `tools/mock-server/src/app.js` | HTTP + WebSocket uçları ve mesaj sırası: `hello` → `welcome` → `rosterSnapshot` parçaları → `dayState` → `report`; `rosterSync`, `report` kaynaklı liste gönderimi, komutlar, QR giriş sayfası |
+| `tools/mock-server/src/qr.js`, `semver.js` | QR imzası (HMAC-SHA256, anahtar `qrSecret`'in base64url-çözülmüş 32 baytı); sürüm karşılaştırma |
+| `tools/mock-server/test/contract.test.js` | **94 sözleşme testi** (`npm test`). **Kabul ölçütü:** panel bu senaryoların hepsini aynı sonuçla geçmeli; testleri panelin adresine karşı çalışacak şekilde uyarla |
+| `tools/mock-server/web/admin.html` | Yönetim sayfası örneği: durum kartı + uyarılar, tanımsız okutmalar, yön uyuşmazlıkları, elle hareket, liste düzenleme |
+| `firmware/tests/web-yukleme/` | Tarayıcıdan USB ile yazılım yükleme örneği (ESP Web Tools 10.4.0) |
+| `docs/PRD.md` §6.4, §8 | Ürün kararları (tarihli) |
 
-Sahte sunucuyu çalıştırıp davranışı görmek için: `cd tools/mock-server && npm install && npm start`
-(yönetim sayfası `http://localhost:8080/yonetim`; simülatör `npm run sim`).
+Sahte sunucu: `cd tools/mock-server && npm install && npm start` (yönetim `http://localhost:8080/yonetim`, simülatör
+`npm run sim`).
 
 ## Panelde yapılacaklar
 
-1. **Cihaz ekleme ve eşleştirme:** panelden 8 haneli, 10 dk geçerli, tek kullanımlık kod; `POST /api/device/v1/pair` token +
-   `qrSecret` + başlangıç `state` döner (sözleşme §1).
-2. **WebSocket ucu:** cihaz başına tek bağlantı (yenisi eskisini `4409` ile kapatır), Bearer token doğrulama, canlılık
-   (ping/pong), `hello`'daki `fw` ve `capabilities` saklanır (§2.1-2.4).
-3. **Durum (`state`) yönetimi:** cihaz adı, mod, parlaklık, ses, sonuç süresi, QR açık/kapalı ve periyot,
-   `config.adminPin = { salt, hash, length }` (4-6 hane; karma `SHA-256(salt ‖ PIN)`), `firmware = { latest, min }`.
-   Her değişiklikte `version` artar ve bağlı cihaza itilir (§2.5).
-4. **Okutma işleme:** `scan` → `scanResult` kuralları; kayıt personele bağlı (karta değil), atama geçmişi `[başlangıç, bitiş)`;
-   `timeUnknown` okutma reddedilir ve yönetim listesinde görünür; geç gelen `queued` okutmada o günün yönleri yeniden
-   hesaplanır ama cihaza verilmiş sonuç değişmez (§2.6, §4).
-5. **Kart tanımlama:** panelde başlatılır (personel seçilir), cihaz tanımlama moduna girer; çakışma / pasif sahip kuralları (§2.6).
-6. **Telefonla QR giriş:** QR adresi açılınca imza ve zaman penceresi doğrulanır, personel girişi yazılır, cihaza `checkin`
-   gönderilir; `capabilities`'te `qr` yoksa o cihaz için kapalı (§2.7, §3).
-7. **Komutlar:** "Cihazı bul" (identify) vb. `command` → `ack`; bilinmeyen komut `ok:false` (§2.8). `otaUpdate` **yok**.
-8. **Sürüm yönetimi:** panelde `latest` / `min` ayarlanır; `fw < min` olan cihazlar "Güncelleme gerekli" gösterir (okutma
-   sürer), `fw < latest` olanlar "Güncelleme var". Protokolü desteklenmeyen cihaz `4426` ile kapatılır.
-9. **USB güncelleme sayfası:** `firmware/tests/web-yukleme` örneği temel alınır. Kurallar: silme sorusu varsayılan
-   **hayır** (eşleşme, WiFi ve bekleyen okutmalar korunur); yükleme bitince seri port bırakılır (cihaz bulgusu B38);
-   sayfada yapımcı satırı "Yapımcı: Mehmet Akif GÜNHAN". Yazılım dosyaları (`bootloader.bin`, `partitions.bin`,
-   `firmware.bin`, adresler 0x0 / 0x8000 / 0x10000) cihaz reposunda `pio run -e release` çıktısıdır.
-10. **Unutulan PIN sıfırlama:** yalnız USB güncelleme sayfasından; yöntem bu sayfa yazılırken belirlenir (sözleşme §5).
-11. **Doğum günü (`birthday`, sözleşme §2.11):** Kodbox'ta kayıtlı doğum tarihinden **yılı atıp** `"MM-DD"` olarak personel
-    listesindeki (`rosterSnapshot` / `rosterDelta`) kişi nesnesine `birthday` alanını koy. Tarih yoksa ya da geçersizse alanı
-    hiç gönderme; kutlanmasını istemeyen kişi için de alan boş bırakılır (boş string de kabul edilir ama gönderilmemesi
-    tercih edilir). Yıl asla gönderilmez. Alan kişi başına ~19 bayt ekler; 32 kişi 3584/4096 bayt sınırına yaklaşır.
+1. **Cihaz ekleme ve eşleştirme:** panelden 8 haneli, 10 dk geçerli, tek kullanımlık kod; `POST /api/device/v1/pair`
+   token + `qrSecret` + başlangıç `state` döner (§1). Cihaz bir mağazaya bağlanır; listesi o mağazanın personelidir.
+2. **WebSocket ucu:** cihaz başına tek bağlantı (yenisi eskisini `4409` ile kapatır), Bearer token, ping/pong.
+   `hello`'dan `fw`, `capabilities`, `rosterVersion` okunur (§2.1-2.4). `capabilities` içinde `localResult` varsa v3
+   akışı. (Sahada `localResult`'suz eski sürüm yok; v1 akışı yalnız sözleşme gereği, önceliği düşük.)
+3. **Bağlanınca sıra:** `welcome` → (`hello.rosterVersion` sunucudakinden farklı ya da `null` ise) tam liste parçaları
+   → `dayState` → cihaz `report` gönderir (§2.4).
+4. **Personel listesi (§2.11):**
+   - Liste **sürümü** panelde liste her değiştiğinde 1 artar ve **kalıcıdır** (sunucu yeniden başlasa da düşmez).
+   - Tam liste `rosterSnapshot` parçalarıyla gider: her WebSocket mesajı ≤ 4096 bayt, en çok 8 parça, bir kişi tek
+     parçada, parçalar sırayla. Bütün listenin JSON'u ≤ 16384 bayt.
+   - Kişi: `id` (1-31 bayt), `name` (1-63 bayt), `active`, `cards` (0-4 UID, bir UID tek kişide; `08…` ile başlayan
+     4 baytlık rastgele UID yasak), isteğe bağlı `birthday`.
+   - Değişiklikte hemen `rosterDelta` (`baseVersion`, `version = baseVersion + 1`, `upsert` tam kişi, `removed`).
+     Kart A'dan B'ye geçerse ikisi aynı deltada. Delta 4096 bayta sığmazsa tam liste gönder.
+   - Cihaz `rosterSync` isterse tam liste; `report.roster.version` farklıysa tam liste (15 dk'lık kontrol).
+   - Cihaz `rosterError` gönderirse panelde göster (liste uygulanmadı, cihaz eski listeyle çalışıyor).
+   - **50 sınırı:** panel bir mağazaya 51. kişiyi atamayı reddeder; sınırı aşan liste hiç gönderilmez.
+5. **Doğum günü:** Kodbox'taki doğum tarihinden **yılı atıp** `"MM-DD"` olarak kişi nesnesine `birthday`. Tarih yoksa,
+   geçersizse ya da kişi kutlama istemiyorsa alan hiç gönderilmez. Yıl asla gönderilmez.
+6. **Okutma işleme (§2.6):** `scan` → `scanResult`. Hareket zamanı = `scannedAt` (cihazın gösterdiği an); 7 günden eski /
+   5 dk'dan ileri `rejected`. `(deviceId, scanId)` tekil, tekrar gelirse ilk sonuç aynen döner. Kayıt personele bağlı
+   (kart geçmişi `[başlangıç, bitiş)`). 60 sn kuralı önce/sonra. Geç gelen kayıtta o gün yeniden hesaplanır, verilmiş
+   sonuçlar değişmez. `staffId` olan her sonuçta **`today`** (§2.12). `shownDirection` sunucunun yönünden farklıysa
+   teşhis için kaydet ve panelde "yön uyuşmazlığı" olarak göster (kayıt sunucunun yönüyle kalır).
+7. **Tanımsız ve pasif okutmalar:** listede olmayan kart da kuyruğa yazılıp gelir. Kart okutma anında kimseye tanımlı değilse `unknownCard`
+   döner ve okutma **"tanımsız okutmalar"** listesine düşer; yönetici kartı bir kişiye atayıp o okutmayı kendi zamanıyla
+   hareket olarak işleyebilir (sonra `dayState`). Kart artık birinde ise (cihaz listesi eskimiş) normal kayıt yapılır;
+   cihaz bu durumda `rosterSync` ister.
+8. **Günün sayımı (§2.12):** `scanResult` ve `checkin` içinde `today = {date, count, lastAt}`; `date` her zaman
+   sunucunun bugünü. `dayState` (bugün hareketi olan herkes): her bağlantıda, elle ekleme/silme/düzeltmede, tanımsız
+   okutma işlenince, geç kayıt yön sırasını değiştirince; `scanResult`'tan sonra, işlem başına bir tane.
+9. **Kart tanımlama:** panelde başlatılır (personel seçilir), cihaz tanımlama moduna girer; okutma `queued: false`
+   ile canlı gelir. Oturum açık değilken gelen `queued: false` → `rejected`. Çakışma / pasif sahip kuralları §2.6.
+   Atama sonrası `rosterDelta`.
+10. **Telefonla QR giriş (§2.7, §3, §4):** imza ve zaman penceresi, aynı ağ kuralı, personel kimliği oturumdan; başarıda
+    cihaza `checkin` (+ `today`). `qr` yeteneği yoksa ya da `config.qr.enabled` false ise kapalı.
+11. **Durum (`state`, §2.5):** cihaz adı, mod, parlaklık, ses, sonuç süresi, QR, `config.adminPin = {salt, hash, length}`
+    (karma `SHA-256(salt ‖ PIN)`), `firmware = {latest, min}`. Her değişiklikte `version` artar ve itilir.
+12. **Durum raporu ve izleme (§2.9):** cihaz bağlanınca ve 15 dk'da bir `report` yollar (yazılım sürümü, liste sürümü,
+    bekleyen kayıt ve en eskisinin zamanı, sinyal, saat kaynağı, NFC, bellek, yeniden başlama sebebi). Son raporu sakla,
+    cihaz sayfasında göster. **Uyarılar:** `fw < firmware.latest`; liste sürümü farklı; en eski bekleyen kayıt 1 günden
+    eski; bugün 3'ten fazla `panic`/`watchdog`/`brownout`; `nfcOk: false`; `rssi < -75`; 20 dk'dır rapor yok.
+    "Durumu yenile" düğmesi = `report` komutu.
+13. **Komutlar (§2.8):** `reboot`, `identify` ("Cihazı bul"), `unpair`, `report`. Uzaktan güncelleme komutu **yok**.
+14. **Sürüm yönetimi:** `latest` / `min`; `fw < min` "Güncelleme gerekli" (okutma sürer), `fw < latest` "Güncelleme var".
+15. **USB güncelleme sayfası:** `firmware/tests/web-yukleme` temel alınır.
+    - Manifest'te `new_install_prompt_erase: true` **kalmalı**. `false` yapılırsa ESP Web Tools her yüklemede cihazı
+      tamamen siler (eşleşme, WiFi, bekleyen kayıtlar gider; bulgu B47).
+    - Sayfada uyarı: "Cihazı sil" kutusu **işaretlenmez**. Yükleme bitince seri port bırakılır (B38).
+    - Yapımcı satırı "Yapımcı: Mehmet Akif GÜNHAN".
+    - Dosyalar cihaz reposunda `pio run -e release` çıktısı: `bootloader.bin` 0x0, `partitions.bin` 0x8000,
+      `firmware.bin` 0x10000. 0.4.0 bölüm tablosu değişti (`roster` bölümü eklendi). Bu yüzden 0.3.x'ten geçişte bölüm
+      tablosu da yazılmalı; manifest üç dosyayı birlikte yazar.
+16. **Unutulan PIN sıfırlama:** yalnız USB güncelleme sayfasından; yöntem bu sayfa yazılırken belirlenir (§5).
+
+## Olay günlüğü (2026-11-13)
+
+Sözleşme §2.13, yetenek `events` (v3'e geriye uyumlu ek; `hello.capabilities` içinde `events` varsa uygulanır).
+- **Ne gelir:** cihaz arıza ve bağlantı olaylarını (`boot`, `nfcLost`, `wifiDown`, `queueWiped`, `lowHeap` ...) `events`
+  mesajıyla yollar: `{id, boot, at, upMs, code, a, b}`; mesaj başına en çok 20. Kişisel veri, kart UID'si, WiFi şifresi,
+  token yoktur.
+- **Saklama ve tekillik:** `(deviceId, boot, id)` tekil; aynı olay tekrar gelirse yeniden yazılmaz. Cihaz başına son 500
+  olay tutulur. Bilinmeyen `code` reddedilmez, olduğu gibi saklanır (panel tanımadığını ham gösterir).
+- **Ack zorunlu:** her `events` mesajına, yinelenen olaylar dahil, `{"t":"eventsAck","d":{"upTo":<mesajdaki en büyük id>}}`
+  dönülür. Ack gelmezse cihaz olayları silmez ve bir sonraki bağlantıda yeniden dener. `items` bozuksa `error badMessage`,
+  `eventsAck` yok. Yeteneği bildirmeyen cihazdan gelen `events` yok sayılır.
+- **Önerilen uyarılar:** son 24 saatte `nfcLost` >= 1; son 24 saatte `boot` olayı `a` ∈ {2 panic, 3 watchdog, 4 brownout}
+  >= 3; `queueWiped` >= 1.
+- **Cihaz ayrıntısı:** olay listesi (yeni → eski): zaman (`at`, yoksa alınış zamanı), kod, `a`/`b` anlamıyla birlikte.
+  Kod tablosu §2.13'te. Örnek: sahte sunucuda `GET /admin/api/events?deviceId=...`.
 
 ## Karar bekleyen açık noktalar (sözleşme §5)
 
 - Unutulan PIN'in USB sayfasından nasıl sıfırlanacağı.
-- Panel `adminPin` göndermezse: cihaz şu an menüyü PIN'siz açıyor. Öneri: cihaz eklerken PIN zorunlu olsun.
+- Panel `adminPin` göndermezse cihaz menüyü PIN'siz açıyor. Öneri: cihaz eklerken PIN zorunlu.
 - `firmware` değeri cihaz başına mı, tüm cihazlara tek mi.
 - Büyük kuyruk boşaltma hızı (ölçülmedi).
 

@@ -1,6 +1,37 @@
 // See pn532.h for the wiring table.
 #include "pn532.h"
 
+void Pn532::pinsInit()
+{
+  if (_rstPin >= 0)
+  {
+    pinMode(_rstPin, OUTPUT_OPEN_DRAIN);
+    digitalWrite(_rstPin, HIGH);
+  }
+  if (_irqPin >= 0) pinMode(_irqPin, INPUT_PULLUP);
+}
+
+void Pn532::hwReset()
+{
+  if (_rstPin < 0) return;
+  pinMode(_rstPin, OUTPUT_OPEN_DRAIN);
+  digitalWrite(_rstPin, LOW);
+  delay(10);
+  digitalWrite(_rstPin, HIGH);
+  delay(10);
+}
+
+bool Pn532::resetWired()
+{
+  if (_rstPin < 0) return _resetWired = false;
+  digitalWrite(_rstPin, LOW);
+  delay(5);
+  _resetWired = !present();
+  digitalWrite(_rstPin, HIGH);
+  delay(10);
+  return _resetWired;
+}
+
 bool Pn532::present()
 {
   _w.beginTransmission(ADDR);
@@ -16,12 +47,64 @@ bool Pn532::ready()
 bool Pn532::waitReady(uint32_t timeoutMs)
 {
   uint32_t t0 = millis();
+  if (_useIrq)
+  {
+    do
+    {
+      if (digitalRead(_irqPin) == LOW)
+      {
+        _irqMisses = 0;
+        return true;
+      }
+      delay(1);
+    } while (millis() - t0 < timeoutMs);
+    bool statusReady = ready();
+    if (statusReady && ++_irqMisses >= 3)
+    {
+      _useIrq = false;
+      _irqMisses = 0;
+      Serial.println("pn532: IRQ yanit vermiyor, yoklamaya donuldu");
+    }
+    return statusReady;
+  }
+  if (_detectingIrq)
+  {
+    // Watch the pin before any status read: reading the status byte releases IRQ.
+    uint32_t watch = timeoutMs < 60 ? timeoutMs : 60;
+    while (millis() - t0 < watch)
+    {
+      if (digitalRead(_irqPin) == LOW)
+      {
+        _irqSeen = true;
+        return true;
+      }
+      delay(1);
+    }
+  }
   do
   {
     if (ready()) return true;
-    delay(1);
+    delay(12); // AN10449 2.4.3: status polling below 100 Hz
   } while (millis() - t0 < timeoutMs);
   return false;
+}
+
+bool Pn532::detectIrq()
+{
+  _useIrq = false;
+  _irqMisses = 0;
+  if (_irqPin < 0) return false;
+  static const uint8_t cmd[] = {0x02};
+  uint8_t resp[8];
+  size_t respLen = 0;
+  _detectingIrq = true;
+  _irqSeen = false;
+  int idlePin = digitalRead(_irqPin);
+  int result = command(cmd, sizeof(cmd), resp, sizeof(resp), &respLen, 100);
+  Serial.printf("pn532: irq pin bos=%d hazir=%d\n", idlePin, _irqSeen ? 0 : 1);
+  _detectingIrq = false;
+  _useIrq = result == PN_OK && _irqSeen;
+  return _useIrq;
 }
 
 // Reads the status byte plus `want` bytes into _rx; returns how many arrived.

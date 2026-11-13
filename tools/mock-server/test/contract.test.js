@@ -1535,3 +1535,78 @@ describe('Rapor v3 ve cihaz durum uyarıları (§2.8, §2.9)', { skip: NO_ADMIN 
     await waitFor(async () => (await deviceState()).lastReport?.uptimeSec === 4242);
   });
 });
+
+describe('Olay günlüğü: events (§2.13)', { skip: NO_ADMIN }, () => {
+  const evt = (id, extra = {}) => ({ id, boot: 302, at: '2026-11-13T17:29:43+03:00', upMs: 5120, code: 'nfcLost', a: 2, b: 0, ...extra });
+  const bringUpEvents = async () => {
+    const creds = await pairDevice();
+    const dev = await connectRaw(creds, { ip: '10.1.1.1' });
+    dev.send('hello', helloD({ capabilities: ['nfc', 'qr', 'audio', 'localResult', 'events'] }));
+    await dev.next('welcome');
+    await dev.next('dayState');
+    return { creds, dev };
+  };
+  const stored = async (deviceId) => (await admin(`/events?deviceId=${deviceId}`)).body;
+
+  it('olayları kabul eder, en büyük id ile eventsAck döner, yönetim ucu yeni -> eski sıralar', async () => {
+    const { creds, dev } = await bringUpEvents();
+    dev.send('events', { items: [evt(116, { code: 'boot', a: 0, b: 400 }), evt(118), evt(117, { code: 'wifiDown', a: 0 })] });
+    assert.deepEqual(await dev.next('eventsAck'), { upTo: 118 });
+    const list = await stored(creds.deviceId);
+    assert.equal(list.length, 3);
+    assert.deepEqual(list.map((e) => e.id), [117, 118, 116]);
+    assert.equal(list.find((e) => e.id === 118).code, 'nfcLost');
+    assert.equal(list.find((e) => e.id === 118).a, 2);
+  });
+
+  it('aynı (boot, id) bir kez saklanır ama yine eventsAck döner; farklı boot ayrı olaydır', async () => {
+    const { creds, dev } = await bringUpEvents();
+    dev.send('events', { items: [evt(5)] });
+    assert.deepEqual(await dev.next('eventsAck'), { upTo: 5 });
+    dev.send('events', { items: [evt(5)] });
+    assert.deepEqual(await dev.next('eventsAck'), { upTo: 5 });
+    dev.send('events', { items: [evt(5, { boot: 303 })] });
+    assert.deepEqual(await dev.next('eventsAck'), { upTo: 5 });
+    assert.equal((await stored(creds.deviceId)).length, 2);
+  });
+
+  it('events yeteneğini bildirmeyen cihazdan gelen mesaj bilinmeyen tür gibi yok sayılır', async () => {
+    const { creds, dev } = await bringUp();
+    dev.send('events', { items: [evt(1)] });
+    assert.equal(await dev.none('eventsAck', 250), true);
+    assert.equal(await dev.none('error', 50), true);
+    assert.equal((await stored(creds.deviceId)).length, 0);
+  });
+
+  it('bozuk items badMessage döner, eventsAck yok, hiçbir şey saklanmaz', async () => {
+    const { creds, dev } = await bringUpEvents();
+    for (const items of [undefined, 'x', [], [evt(1), { id: -1, boot: 1, code: 'boot' }], [evt(1, { code: 7 })], [evt(1, { a: 1.5 })], Array.from({ length: 21 }, (_, i) => evt(i + 1))]) {
+      dev.send('events', { items });
+      assert.equal((await dev.next('error')).code, 'badMessage');
+    }
+    assert.equal(await dev.none('eventsAck', 100), true);
+    assert.equal((await stored(creds.deviceId)).length, 0);
+  });
+
+  it('cihaz başına son 500 olay saklanır (en eskiler düşer)', async () => {
+    const { creds, dev } = await bringUpEvents();
+    for (let start = 1; start <= 520; start += 20) {
+      dev.send('events', { items: Array.from({ length: Math.min(20, 521 - start) }, (_, i) => evt(start + i)) });
+    }
+    await waitFor(async () => (await stored(creds.deviceId))[0]?.id === 520);
+    const list = await stored(creds.deviceId);
+    assert.equal(list.length, 500);
+    assert.equal(list[0].id, 520);
+    assert.equal(list[499].id, 21);
+  });
+
+  it('bilinmeyen code reddedilmez, olduğu gibi saklanır; at null olabilir', async () => {
+    const { creds, dev } = await bringUpEvents();
+    dev.send('events', { items: [evt(9, { code: 'yeniKod', at: null, a: -3 })] });
+    assert.deepEqual(await dev.next('eventsAck'), { upTo: 9 });
+    const [e] = await stored(creds.deviceId);
+    assert.equal(e.code, 'yeniKod');
+    assert.equal(e.at, null);
+    assert.equal(e.a, -3);
+  });
+});

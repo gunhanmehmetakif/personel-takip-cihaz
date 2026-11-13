@@ -33,6 +33,16 @@ Seri komutlar (dev): `mem`, `ui open|close <ekran>`, `ui demo <durum>`, `vitrin 
 
 ## Sıradaki adımlar
 
+**Devam eden iş (2026-11-13, commit edilmedi): kart okuyucu dayanıklılığı + olay günlüğü.** Sebep: PN532 SCL'yi
+tutup kilitleniyordu (B48). Yapılan: RSTPDN → IO7 (P3-2) lehimlendi, sürücü NXP notuna uyduruldu (B49), açılışta ve
+arızada donanım reseti; 30/30 + 20/20 fişsiz yeniden başlatma temiz (B50). Ekranda "Kart okuyucu çalışmıyor" uyarısı,
+tanımlama beklemesi 5 sn, önceki reset sebebi, kalıcı olay günlüğü (`evlog.*`, sözleşme §2.13 `events`, sahte
+sunucuya ulaştı, `npm test` 100/100), yönetimde "Teşhis" sayfası (**kartta kullanıcı denemedi**), seri `olay`, `nfc kur`.
+Kartta bu sürümün dev derlemesi yüklü (sürüm numarası hâlâ 0.4.0). IRQ teli (IO6, P3-1) çalışıyor (20/20 açılış
+IRQ modunda); **IRQ modunda kart okutma kullanıcıyla denenmedi**. Açık: açılışta ara sıra bir kez `listA hata` → kendiliğinden toparlanma (sebep bilinmiyor);
+kuyruk bulguları planlandı: **`PLAN.md` "Kuyruk güvenliği" (D1–D4 kullanıcı onayı bekliyor, sonraki oturumda
+uygulanacak)**; sürüm 0.5.0 + commit.
+
 **Devam eden iş (2026-11-11, onaylı): v3 yeniden kurgu, sürüm 0.4.0** (PLAN "v3 yeniden kurgu", PRD §6.4/§8, sözleşme v3).
 Dalga 1-2 bitti: yerel sonuç (listeden anında ad + yön), saat + liste kabul şartı, saat modülü kodu silindi,
 liste ayrı `roster` bölümünde (50 kişi, parçalı), kalıcı günün sayımı (`attendance.*`), dayState/today,

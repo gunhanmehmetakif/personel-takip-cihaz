@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include "attendance.h"
+#include "evlog.h"
 #include "net.h"
 #include "nfc.h"
 #include "queue.h"
@@ -36,6 +37,7 @@ static void help()
   Serial.println("komutlar: wifi <ssid> | server <url> | pair <8 hane> | unpair | status | att (gunun sayimi) | wsstest <wss url>");
   Serial.println("          a (kuyrugu onayla) | t / e (bip) | k (tanimsiz kart sesi)");
   Serial.println("          admin ac | admin pin|pinyanlis|menu|onay|yeniden|sifirla (sahte kancalar)");
+  Serial.println("          nfc kur (okuyucuyu yeniden kur)");
   Serial.println("          mem | ui open|close enroll|result|identify|setup|wifi|pair|server | vitrin [1|2|3|kapat] | tampon <satir> <1|2> | bday [stop] (yalniz dev)");
 #else
   Serial.println("komutlar: status | att (gunun sayimi) | a (kuyrugu onayla) | t / e (bip) | k (tanimsiz kart sesi)");
@@ -222,7 +224,13 @@ static void process_line(char *line)
   if (!line[0]) return;
   if (strcmp(line, "status") == 0) session_print_status();
   else if (strcmp(line, "att") == 0) att_print();
+  else if (strcmp(line, "olay") == 0) evlog_print();
 #ifdef DEV_ALLOW_PLAINTEXT_LAN
+  else if (strcmp(line, "nfc") == 0 && strcmp(a, "kur") == 0)
+  {
+    nfc_request_reinit();
+    Serial.println("nfc: yeniden kurma istendi");
+  }
   else if (strcmp(line, "wifi") == 0)
   {
     size_t n = strlen(a);

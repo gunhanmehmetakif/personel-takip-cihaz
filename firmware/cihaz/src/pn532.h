@@ -1,9 +1,9 @@
 /*******************************************************************************
- * pn532.h - minimal PN532 I2C host-frame driver (no IRQ, no RESET pin).
+ * pn532.h - minimal PN532 I2C host-frame driver with optional IRQ and RSTPDN.
  *
  * Wiring (P4 connector, DIP switches on I2C):
  *   PN532 SDA -> IO17 (Wire1)    PN532 SCL -> IO18 (Wire1)    VCC 3.3V, GND
- *   IRQ and RST are not connected; readiness is read from the I2C status byte.
+ *   Optional IRQ -> IO6, RSTPDN -> IO7; status polling works without them.
  *
  * Why not Adafruit_PN532: its I2C constructor takes uint8_t irq/reset pins,
  * the reply of InListPassiveTarget (which carries the ATS) is not exposed, and
@@ -29,8 +29,15 @@ class Pn532
 public:
   static const uint8_t ADDR = 0x24;
 
-  explicit Pn532(TwoWire &wire) : _w(wire) {}
+  explicit Pn532(TwoWire &wire, int rstPin = -1, int irqPin = -1)
+      : _w(wire), _rstPin(rstPin), _irqPin(irqPin) {}
 
+  void pinsInit();
+  void hwReset();
+  bool resetWired();
+  bool hasReset() const { return _resetWired; }
+  bool usingIrq() const { return _useIrq; }
+  bool detectIrq();
   bool present();
 
   // cmd[0] is the PN532 command code. On success resp holds the bytes after
@@ -44,6 +51,13 @@ private:
   size_t readRaw(size_t want);
 
   TwoWire &_w;
+  int _rstPin;
+  int _irqPin;
+  bool _resetWired = false;
+  bool _useIrq = false;
+  bool _detectingIrq = false;
+  bool _irqSeen = false;
+  uint8_t _irqMisses = 0;
   uint8_t _tx[64];
   uint8_t _rx[320];
 };

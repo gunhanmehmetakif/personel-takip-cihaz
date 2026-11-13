@@ -8,6 +8,12 @@ Kırıcı bir protokol değişikliği olursa yol `/api/device/v2/...` olur.
 
 Gerekçeler: `docs/PRD.md` §6 ve §8 (karar kaydı).
 
+## v3 eki (2026-11-13)
+
+- **Olay günlüğü:** yeni isteğe bağlı yetenek `events` (§2.13). Cihaz arıza ve bağlantı olaylarını kalıcı tutar ve
+  `events` mesajıyla yollar, sunucu `eventsAck` ile onaylar. Geriye uyumludur: yeteneği bildirmeyen cihaz ya da
+  tanımayan sunucu bir şey değiştirmez; sözleşme sürüm adı v3 kalır.
+
 ## v2 → v3 değişiklikleri (karar 2026-11-11)
 
 v2'nin `localRoster` yeteneği hiçbir sahadaki cihazda kullanılmadı; v3 onun yerini alır (`localRoster` artık anlamsız).
@@ -126,7 +132,7 @@ Hatalar: `400` biçim hatası · `404` kod yok / süresi geçmiş / kullanılmı
 Cihaz bağlanır bağlanmaz **ilk mesaj olarak** `hello` gönderir:
 ```json
 { "t": "hello", "d": {
-  "model": "JC4827W543", "fw": "0.4.0", "capabilities": ["nfc", "qr", "audio", "localResult"],
+  "model": "JC4827W543", "fw": "0.4.0", "capabilities": ["nfc", "qr", "audio", "localResult", "events"],
   "deviceTime": "2026-11-05T09:00:03+03:00",
   "bootId": 412, "queueLength": 3, "stateVersion": 17, "rosterVersion": 12,
   "rssi": -61, "localIp": "192.168.1.40"
@@ -136,7 +142,7 @@ Cihaz bağlanır bağlanmaz **ilk mesaj olarak** `hello` gönderir:
 `deviceTime` saat bilinmiyorsa `null`. `rosterVersion` cihazdaki listenin sürümü, liste hiç inmediyse `null`.
 Bağlanma sırası (v3): `hello` → `welcome` → (gerekirse) `rosterSnapshot` parçaları → `dayState` → cihaz `report`.
 
-`capabilities` (v1 kümesi): `"nfc"` (kart okuyucu), `"qr"` (ekranda QR gösterebilir), `"audio"` (ses). v3'te `"localResult"` eklenir. Sunucu `qr` yoksa o
+`capabilities` (v1 kümesi): `"nfc"` (kart okuyucu), `"qr"` (ekranda QR gösterebilir), `"audio"` (ses). v3'te `"localResult"`, v3 ekinde (2026-11-13) `"events"` (olay günlüğü, §2.13) eklenir. Sunucu `qr` yoksa o
 cihaz için QR girişini kapalı sayar (telefon `qrDisabled` alır). Bilinmeyen yetenek adları yok sayılır.
 
 Sunucu `welcome` ile cevap verir (tam durum dahil):
@@ -255,6 +261,8 @@ Kurallar:
   tanımlı değilse `unknownCard` döner ve sunucu okutmayı "tanımsız okutmalar" listesinde yöneticiye gösterir
   (yönetici kartı sonradan birine atayıp hareketi o kişiye işleyebilir; panel işi).
 - **Tanımlama modu:** yalnız `queued: false` okutma tanımlama sayılır; kuyruktan gelen okutma hiçbir zaman tanımlama değildir.
+  v3 cihazdan tanımlama oturumu açık değilken (süresi dolmuş ya da kapatılmış) gelen `queued: false` okutma `rejected`
+  döner, hareket açmaz.
 - **Zaman kuralı (7 gün / 5 dk):** `scannedAt` sunucu saatinden 7 günden eski ya da 5 dk'dan ileriyse `rejected`.
 - **`timeUnknown: true`** (yalnız v1/v2 cihazlar): `rejected` (mesajla) döner, hareket yazılmaz, yöneticiye gösterilir.
 - **60 sn çift okuma:** aynı personelin zamanda **önce ya da sonra** 60 sn'den yakın hareketi varsa (geç gelen kuyruk okutması
@@ -354,11 +362,14 @@ gelen kayıtla yeniden hesap. Sunucu bu yüzden kişinin günlük özetini gönd
 "today": { "date": "2026-11-11", "count": 3, "lastAt": "2026-11-11T09:12:05Z" }
 ```
 `count` = o kişinin o günkü kayıtlı hareket sayısı (her kaynaktan), `lastAt` = son hareketin zamanı (`count` 0 ise
-`null`).
+`null`). `date` her zaman **sunucunun** bugünüdür (Europe/Istanbul), hareketin günü değil; dünden kalan geç bir kaydın
+sonucu bugünün özetini taşır, cihaz `date` kendi bugününden farklıysa özeti yok sayar.
 
 - `scanResult` (`staffId` varsa) ve `checkin` kendi kişisinin `today`'ini taşır.
 - `dayState`: `welcome`'dan sonra her bağlantıda, ve günün hareketleri cihaz okutması dışında bir sebeple değişince
-  (elle ekleme/silme/düzeltme, yeniden hesap). Bugün hareketi olan **bütün** kişileri içerir (en çok 50 × ~70 bayt).
+  (elle ekleme/silme/düzeltme, tanımsız okutmanın sonradan kişiye işlenmesi, yeniden hesap). Geç gelen kuyruk okutması
+  aynı kişinin o günkü daha sonraki bir hareketinin önüne düşerse de gönderilir (yönler yeniden hesaplandı). Aynı
+  işlemde birden çok sebep olursa tek `dayState` yeter; `scanResult`'tan **sonra** gider. Bugün hareketi olan **bütün** kişileri içerir (en çok 50 × ~70 bayt).
   ```json
   { "t": "dayState", "d": { "date": "2026-11-11", "staff": [
     { "id": "st1", "count": 3, "lastAt": "2026-11-11T09:12:05Z" }
@@ -372,6 +383,56 @@ gönderilmemiş okutması olmayan kişinin sayımı 0 olur.
 
 **60 sn kuralı (cihaz):** kişinin `lastAt`'inden (yerel ya da sunucudan) 60 sn geçmeden okutma: önceki sonuç
 (aynı yön) gösterilir, kuyruğa yazılmaz. Sunucu da kendi 60 sn kuralını uygular (§2.6).
+
+### 2.13 Olay günlüğü — `events` → `eventsAck` (v3 eki, `events`)
+
+Cihazdaki arıza ve bağlantı olaylarını kalıcı tutup panele ulaştırır (uzaktan teşhis). Okutma verisi **değildir**:
+kişisel veri, kart UID'si, WiFi şifresi ve token içermez.
+
+**Pazarlık:** cihaz `hello.capabilities` içine `"events"` ekler; sunucu bu yeteneği bildirmeyen cihazdan `events`
+beklemez (gelirse bilinmeyen tür gibi yok sayılır). Sunucu `events` desteklemiyorsa mesajı tanımaz, `eventsAck`
+gelmez; cihaz olayları saklamaya devam eder, aynı bağlantıda yeniden göndermez ve bir sonraki bağlantıda tekrar dener.
+
+Cihaz → sunucu: bağlanınca `report`'tan sonra, ve gönderilmemiş olay varken en çok 30 sn'de bir; mesaj başına en çok
+20 olay, en eskiden yeniye.
+```json
+{ "t": "events", "d": { "items": [
+  { "id": 118, "boot": 302, "at": "2026-11-13T17:29:43+03:00", "upMs": 5120, "code": "nfcLost", "a": 2, "b": 0 }
+] } }
+```
+Sunucu → cihaz:
+```json
+{ "t": "eventsAck", "d": { "upTo": 118 } }
+```
+
+- `id`: cihazda kalıcı, hiç geri gitmeyen sayaç (uint32); cihaz sıfırlanırsa 1'den başlar. `boot`: açılış sayacı
+  (`hello.bootId` ile aynı). Sunucu tekilliği `(deviceId, boot, id)` ile sağlar: aynı olay tekrar gelirse yeniden
+  kaydetmez ama yine `eventsAck` döner.
+- `at`: olay anındaki cihaz saati (ISO, +03:00); saat bilinmiyorsa `null`. `upMs`: açılıştan beri ms.
+- `a`, `b`: koda bağlı tam sayılar (int32); kullanılmıyorsa 0.
+- `eventsAck.upTo`: o mesajdaki en büyük `id`; cihaz `id <= upTo` olanları gönderildi sayar. Sunucu her `events`
+  mesajına (yinelenen olaylar dahil) `eventsAck` döner; ack gelmeyen olay silinmez, yeniden gönderilir.
+- `items` bozuksa (dizi değil, boş, 20'den fazla, alan türü yanlış) sunucu `error` `badMessage` döner, hiçbirini
+  saklamaz, `eventsAck` göndermez.
+- Sunucu cihaz başına son 500 olayı saklar, eskiler düşer.
+
+| code | Ne zaman | a | b |
+|---|---|---|---|
+| `boot` | her açılış | reset sebebi (0 power, 1 software, 2 panic, 3 watchdog, 4 brownout, 5 usb, 6 other) | fw sürümü `major*10000+minor*100+patch` |
+| `nfcLost` | okuyucu kayboldu | sebep (1 I2C hatası, 2 SCL takılı, 3 alan açılamadı, 4 açılışta yok) | bu açılıştaki reset sayısı |
+| `nfcBack` | okuyucu geri geldi | kayıp süresi sn | IRQ kullanımı 0/1 |
+| `wifiDown` | WiFi koptu | 0 | 0 |
+| `wifiUp` | WiFi bağlandı | rssi | kopuk kalınan sn |
+| `wsDown` | sunucu bağlantısı koptu | kapanış kodu (yoksa 0) | 0 |
+| `wsUp` | `welcome` alındı | kopuk kalınan sn | 0 |
+| `timeSet` | saat ilk kez öğrenildi | 1 ntp, 2 sunucu | 0 |
+| `queueFull` | kuyruk dolu, okutma reddedildi | 0 | 0 |
+| `queueWiped` | açılışta kuyruk bozuk bulunup silindi | bit0 corrupt, bit1 cursor, bit2 gap | 0 |
+| `rosterError` | personel listesi hatası | 0 | 0 |
+| `enrollTimeout` | tanımlama okutmasına 5 sn cevap gelmedi | 0 | 0 |
+| `lowHeap` | boş bellek 40 KB altına indi (açılış başına bir kez) | boş bayt | 0 |
+
+Sunucu bilinmeyen `code`'u reddetmez, olduğu gibi saklar (yeni sürümler kod ekleyebilir).
 
 ### 2.8 Komutlar — `command` → `ack`
 
@@ -450,6 +511,9 @@ Cihaz kaydeder, bağlantıyı kesmez.
   gün sonunda tek kalan "çıkış eksik". Elle ekleme/düzeltme kimin yaptığıyla kayıt altında.
 - Her cihaz isteği (reddedilenler dahil) teşhis için günlüğe yazılır, 30 günde temizlenir.
 - Cihazın çevrimiçi durumu, son görülme zamanı, son `report` panelde görünür.
+- **Olay günlüğü (§2.13):** `events` yeteneğini bildiren cihazdan gelen olaylar `(deviceId, boot, id)` ile tekilleştirilerek
+  saklanır (cihaz başına son 500), her `events` mesajına (yinelenen olaylar dahil) `eventsAck {upTo}` dönülür; ack
+  gelmezse cihaz yeniden gönderir. Bilinmeyen `code` reddedilmez.
 
 ## 5. Açık noktalar
 

@@ -17,6 +17,7 @@
 #include "attendance.h"
 #include "board.h"
 #include "cli.h"
+#include "evlog.h"
 #include "net.h"
 #include "nfc.h"
 #include "qr.h"
@@ -28,6 +29,7 @@
 #include "tone.h"
 #include "ui.h"
 #include "ui_setup.h"
+#include "version.h"
 
 #define STATUS_MS 30000
 #define MAINT_MIN_SECTORS 3 // fewer sectors to erase are not worth a screen
@@ -38,9 +40,14 @@ static QueueHandle_t s_events;    // nfc task -> loop
 static QueueHandle_t s_netEvents; // net task -> loop
 static bool s_queueOk;
 static uint32_t s_bootId;
+static int s_queueWiped;
+static char s_rstNow[16], s_rstPrev[16];
 static bool s_ready; // setup() got as far as starting the tasks
 static bool s_maint, s_maintFailed;
 static uint32_t s_maintTotal;
+
+const char *boot_reset_name() { return s_rstNow; }
+const char *boot_prev_reset_name() { return s_rstPrev; }
 
 static const char *resetName(esp_reset_reason_t r)
 {
@@ -55,6 +62,9 @@ static const char *resetName(esp_reset_reason_t r)
   case ESP_RST_WDT: return "WDT";
   case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
   case ESP_RST_BROWNOUT: return "BROWNOUT";
+  case ESP_RST_USB: return "USB";
+  case ESP_RST_JTAG: return "JTAG";
+  case ESP_RST_SDIO: return "SDIO";
   default: return "UNKNOWN";
   }
 }
@@ -67,12 +77,20 @@ static void queue_setup()
   {
     boots = prefs.getUInt("boots", 0);
   }
+  auto save_reset = [&prefs]()
+  {
+    String prev = prefs.getString("rst", "-");
+    snprintf(s_rstPrev, sizeof(s_rstPrev), "%s", prev.c_str());
+    prefs.putString("rst", s_rstNow);
+    Serial.printf("boot: onceki reset sebebi = %s\n", s_rstPrev);
+  };
 
   if (!queue_init())
   {
     Serial.println("queue: bolum yok!");
     s_bootId = boots + 1;
     prefs.putUInt("boots", s_bootId);
+    save_reset();
     prefs.end();
     return;
   }
@@ -82,6 +100,7 @@ static void queue_setup()
   {
     // Development device: start clean. A production policy for unsent records is still open.
     Serial.printf("queue: BOZUK (corrupt=%d cursor=%d gap=%d), siliniyor\n", rec.corrupt, rec.cursorBad, rec.gap);
+    s_queueWiped = (rec.corrupt ? 1 : 0) | (rec.cursorBad ? 2 : 0) | (rec.gap ? 4 : 0);
     queue_erase_all();
     rec = queue_recover();
   }
@@ -89,6 +108,7 @@ static void queue_setup()
   s_bootId = boots + 1;
   if (rec.hasNewest && s_bootId <= rec.newestBoot) s_bootId = rec.newestBoot + 1;
   prefs.putUInt("boots", s_bootId);
+  save_reset();
   prefs.end();
 
   s_queueOk = true;
@@ -173,7 +193,8 @@ void setup()
   Serial.setTxTimeoutMs(0); // no USB host (device on its own): never block on a full CDC buffer
   delay(1500);              // let the USB monitor attach so the boot lines are not lost
   Serial.printf("cihaz: basliyor (Arduino-ESP32 %s, IDF %s)\n", ESP.getSdkVersion(), IDF_VER);
-  Serial.printf("boot: reset sebebi = %s, heap=%u psram=%u\n", resetName(esp_reset_reason()),
+  snprintf(s_rstNow, sizeof(s_rstNow), "%s", resetName(esp_reset_reason()));
+  Serial.printf("boot: reset sebebi = %s, heap=%u psram=%u\n", s_rstNow,
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
 
   if (!board_begin())
@@ -191,6 +212,16 @@ void setup()
   att_begin();
   time_begin();
   queue_setup();
+  evlog_begin(s_bootId);
+  if (s_queueWiped) evlog_add(EV_QUEUE_WIPED, s_queueWiped);
+  esp_reset_reason_t reason = esp_reset_reason();
+  int resetCode = reason == ESP_RST_POWERON ? 0 : reason == ESP_RST_SW ? 1 :
+                  reason == ESP_RST_PANIC ? 2 :
+                  (reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT) ? 3 :
+                  reason == ESP_RST_BROWNOUT ? 4 : reason == ESP_RST_USB ? 5 : 6;
+  int major = 0, minor = 0, patch = 0;
+  sscanf(FW_VERSION, "%d.%d.%d", &major, &minor, &patch);
+  evlog_add(EV_BOOT, resetCode, major * 10000 + minor * 100 + patch);
   session_begin(s_bootId, s_queueOk);
   qr_begin();
   cli_begin(s_queueOk);

@@ -9,6 +9,12 @@
 #include "ui_palette.h"
 #include "ui_screens.h"
 #include "ui_text.h"
+#include "nfc.h"
+#include "evlog.h"
+#include "timekeeper.h"
+
+extern const char *boot_reset_name();
+extern const char *boot_prev_reset_name();
 
 #define SCREEN_W 480
 #define SCREEN_H 272
@@ -34,6 +40,7 @@ enum Page : uint8_t
   PG_NONE,
   PG_PIN,
   PG_MENU,
+  PG_DIAG,
 };
 
 enum ConfirmKind : uint8_t
@@ -70,6 +77,10 @@ static lv_obj_t *s_menuPage;
 static lv_obj_t *s_infoVal[6];
 static lv_obj_t *s_pctLbl[2];
 static uint32_t s_infoAt;
+static lv_obj_t *s_diagPage;
+static lv_obj_t *s_diagStatus[6];
+static lv_obj_t *s_diagEvents[12];
+static uint32_t s_diagAt;
 
 // long press
 enum HoldState : uint8_t
@@ -214,10 +225,18 @@ static void forget_menu()
   memset(s_pctLbl, 0, sizeof(s_pctLbl));
 }
 
+static void forget_diag()
+{
+  s_diagPage = nullptr;
+  memset(s_diagStatus, 0, sizeof(s_diagStatus));
+  memset(s_diagEvents, 0, sizeof(s_diagEvents));
+}
+
 static void admin_destroyed()
 {
   forget_pin();
   forget_menu();
+  forget_diag();
   s_page = PG_NONE;
 }
 
@@ -304,6 +323,7 @@ static void refresh_lockout()
 }
 
 static void build_menu(lv_obj_t *root);
+static void build_diag(lv_obj_t *root);
 
 static void goto_menu()
 {
@@ -614,6 +634,113 @@ static void slider_row(lv_obj_t *page, int y, int which, const char *title, int 
   s_pctLbl[which] = p;
 }
 
+static const char *event_title(uint8_t code)
+{
+  static const char *names[] = {T_ADMIN_EV_BOOT, T_ADMIN_EV_NFC_LOST, T_ADMIN_EV_NFC_BACK,
+                                T_ADMIN_EV_WIFI_DOWN, T_ADMIN_EV_WIFI_UP, T_ADMIN_EV_WS_DOWN,
+                                T_ADMIN_EV_WS_UP, T_ADMIN_EV_TIME_SET, T_ADMIN_EV_QUEUE_FULL,
+                                T_ADMIN_EV_QUEUE_WIPED, T_ADMIN_EV_ROSTER_ERROR,
+                                T_ADMIN_EV_ENROLL_TIMEOUT, T_ADMIN_EV_LOW_HEAP};
+  return code < sizeof(names) / sizeof(names[0]) ? names[code] : "?";
+}
+
+static void fill_diag()
+{
+  if (!s_diagPage) return;
+  NfcHealth h = nfc_health();
+  char lines[6][96];
+  snprintf(lines[0], sizeof(lines[0]), T_ADMIN_DIAG_READER_FMT, h.up ? T_ADMIN_DIAG_WORKING : T_ADMIN_DIAG_NOT_WORKING);
+  snprintf(lines[1], sizeof(lines[1]), T_ADMIN_DIAG_RESETS_FMT, (unsigned)h.resets);
+  snprintf(lines[2], sizeof(lines[2]), T_ADMIN_DIAG_READY_FMT, h.irq ? T_ADMIN_DIAG_IRQ : T_ADMIN_DIAG_POLL);
+  snprintf(lines[3], sizeof(lines[3]), T_ADMIN_DIAG_WIRE_FMT, h.resetWired ? T_ADMIN_DIAG_YES : T_ADMIN_DIAG_NO);
+  if (h.lastCardMs) snprintf(lines[4], sizeof(lines[4]), T_ADMIN_DIAG_LAST_FMT, (unsigned)((millis() - h.lastCardMs) / 1000));
+  else snprintf(lines[4], sizeof(lines[4]), "%s", T_ADMIN_DIAG_LAST_NONE);
+  snprintf(lines[5], sizeof(lines[5]), T_ADMIN_DIAG_BOOT_FMT, boot_reset_name(), boot_prev_reset_name());
+  for (int i = 0; i < 6; i++)
+    if (strcmp(lv_label_get_text(s_diagStatus[i]), lines[i]) != 0) lv_label_set_text(s_diagStatus[i], lines[i]);
+
+  EvRecord records[12];
+  size_t n = evlog_recent(records, 12);
+  for (size_t i = 0; i < 12; i++)
+  {
+    if (i >= n)
+    {
+      lv_obj_add_flag(s_diagEvents[i], LV_OBJ_FLAG_HIDDEN);
+      continue;
+    }
+    char stamp[16] = "--.-- --:--";
+    struct tm local;
+    if (records[i].unixTime && time_local(records[i].unixTime, local))
+      snprintf(stamp, sizeof(stamp), "%02d.%02d %02d:%02d", local.tm_mday, local.tm_mon + 1,
+               local.tm_hour, local.tm_min);
+    char row[112];
+    snprintf(row, sizeof(row), T_ADMIN_DIAG_EVENT_FMT, stamp, event_title(records[i].code), (long)records[i].a);
+    if (strcmp(lv_label_get_text(s_diagEvents[i]), row) != 0) lv_label_set_text(s_diagEvents[i], row);
+    lv_obj_remove_flag(s_diagEvents[i], LV_OBJ_FLAG_HIDDEN);
+  }
+  s_diagAt = millis();
+}
+
+static void on_diag_back(lv_event_t *)
+{
+  lv_obj_t *old = s_diagPage;
+  forget_diag();
+  s_page = PG_MENU;
+  lv_obj_remove_flag(s_menuPage, LV_OBJ_FLAG_HIDDEN);
+  if (old) lv_obj_delete_async(old);
+}
+
+static void on_diag_reinit(lv_event_t *)
+{
+  nfc_request_reinit();
+  s_diagAt = millis();
+}
+
+static void build_diag(lv_obj_t *root)
+{
+  s_page = PG_DIAG;
+  s_diagPage = new_page(root);
+  lv_obj_t *bar = box(s_diagPage, SCREEN_W, 48, pal::ON_ACCENT, 0);
+  lv_obj_t *title = label(bar, &lv_font_b600_18, pal::TEXT, T_ADMIN_DIAG);
+  lv_obj_align(title, LV_ALIGN_LEFT_MID, 16, 0);
+  lv_obj_t *back = btn(bar, 88, 40, BTN_OUTLINE, on_diag_back, nullptr);
+  lv_obj_align(back, LV_ALIGN_RIGHT_MID, -8, 0);
+  label(back, &lv_font_b600_15, pal::TEXT, T_ADMIN_DIAG_BACK);
+
+  lv_obj_t *body = lv_obj_create(s_diagPage);
+  lv_obj_remove_style_all(body);
+  lv_obj_set_pos(body, 0, 48);
+  lv_obj_set_size(body, SCREEN_W, SCREEN_H - 48);
+  lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scroll_dir(body, LV_DIR_VER);
+  lv_obj_set_style_pad_hor(body, 16, 0);
+  lv_obj_set_style_pad_ver(body, 10, 0);
+  lv_obj_set_style_pad_row(body, 5, 0);
+  lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+  for (int i = 0; i < 6; i++)
+  {
+    s_diagStatus[i] = label(body, &lv_font_b400_13, pal::TEXT, "");
+    lv_obj_set_width(s_diagStatus[i], SCREEN_W - 32);
+  }
+  lv_obj_t *heading = label(body, &lv_font_b600_16, pal::TEXT, T_ADMIN_DIAG_EVENTS);
+  lv_obj_set_style_margin_top(heading, 8, 0);
+  for (int i = 0; i < 12; i++)
+  {
+    s_diagEvents[i] = label(body, &lv_font_b400_13, pal::TEXT_SECONDARY, "");
+    lv_obj_set_width(s_diagEvents[i], SCREEN_W - 32);
+  }
+  lv_obj_t *reinit = btn(body, 230, 44, BTN_KEY, on_diag_reinit, nullptr);
+  lv_obj_set_style_margin_top(reinit, 10, 0);
+  label(reinit, &lv_font_b600_15, pal::TEXT, T_ADMIN_DIAG_REINIT);
+  fill_diag();
+}
+
+static void on_diag_open(lv_event_t *)
+{
+  lv_obj_add_flag(s_menuPage, LV_OBJ_FLAG_HIDDEN);
+  build_diag(screens_root(SCR_ADMIN));
+}
+
 static void build_menu(lv_obj_t *root)
 {
   s_page = PG_MENU;
@@ -634,6 +761,9 @@ static void build_menu(lv_obj_t *root)
   lv_obj_align(reset, LV_ALIGN_RIGHT_MID, -8 - 88 - 10, 0);
   lv_obj_set_ext_click_area(reset, 4);
   label(reset, &lv_font_b600_14, pal::ERROR_TEXT, T_ADMIN_FACTORY_RESET);
+  lv_obj_t *diag = btn(bar, 104, 40, BTN_KEY, on_diag_open, nullptr);
+  lv_obj_align(diag, LV_ALIGN_LEFT_MID, 112, 0);
+  label(diag, &lv_font_b600_14, pal::TEXT, T_ADMIN_DIAG);
 
   // Info card.
   lv_obj_t *card = box(page, 178, 202, pal::SURFACE, 10);
@@ -689,6 +819,7 @@ static void admin_build(lv_obj_t *root)
 {
   forget_pin();
   forget_menu();
+  forget_diag();
   if (s_startPage == PG_MENU) build_menu(root);
   else build_pin(root);
 }
@@ -822,6 +953,7 @@ void admin_tick()
     s_infoAt = millis();
     fill_info();
   }
+  else if (s_page == PG_DIAG && millis() - s_diagAt >= 1000) fill_diag();
 }
 
 // ---- dev demo -------------------------------------------------------------------------------------

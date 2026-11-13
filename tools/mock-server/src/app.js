@@ -234,6 +234,9 @@ export function createApp(opts = {}) {
         if (c.localResult && d.roster && typeof d.roster === 'object' && d.roster.version !== core.data.rosterVersion) sendRosterSnapshot(c);
         return;
       case 'ack': return onAck(d);
+      case 'events': // §2.13: only from a device that announced the capability, otherwise an unknown type (ignored)
+        if (c.events) onEvents(c, d);
+        return;
       default: // unknown types are ignored (forward compatibility)
     }
   }
@@ -241,6 +244,7 @@ export function createApp(opts = {}) {
   function onHello(c, d, id) {
     c.hello = true;
     c.localResult = Array.isArray(d.capabilities) && d.capabilities.includes('localResult');
+    c.events = Array.isArray(d.capabilities) && d.capabilities.includes('events');
     core.setHello(d, c.ip);
     sendTo(c, 'welcome', {
       serverTime: iso(clock.now()),
@@ -265,6 +269,12 @@ export function createApp(opts = {}) {
     } else {
       send();
     }
+  }
+
+  function onEvents(c, d) {
+    const r = core.addEvents(d.items);
+    if (r.error) return badMessage(c, r.error);
+    sendTo(c, 'eventsAck', { upTo: r.upTo });
   }
 
   function onAck(d) {
@@ -392,6 +402,7 @@ export function createApp(opts = {}) {
       if (method === 'GET' && p === '/roster') return json(res, 200, core.rosterSnapshot());
       if (method === 'GET' && p === '/unknown-scans') return json(res, 200, core.data.unknownScans);
       if (method === 'GET' && p === '/mismatches') return json(res, 200, core.data.mismatches);
+      if (method === 'GET' && p === '/events') return json(res, 200, core.eventsOf(url.searchParams.get('deviceId') || core.device?.deviceId));
 
       if (method !== 'POST' && method !== 'PUT') return json(res, 404, { error: 'Bulunamadı' });
       const body = await readJson(req, 65536); // a full 50-person roster change is bigger than 8 KB

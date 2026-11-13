@@ -93,3 +93,61 @@ Gerekçe ve kurallar: PRD §6.4 ve §8 (2026-11-11), sözleşme v3 (§2.6, §2.9
 
 Kullanıcı testi (tek seferde): normal okutma (ad anında), 60 sn tekrar, WiFi kesip okutma + geri açma, fiş çekip
 takma (sayım korunur, saat gelmeden kart alınmaz), panelde ad değiştirme, tanımsız kart, QR girişi.
+
+## Kuyruk güvenliği (plan 2026-11-13, kullanıcı: "planı çıkar, sonra yapacağız") — onay bekliyor
+
+**Neden:** ürün mağazaya satılacak. İnternet kesintisinde biriken okutmalar maaş/puantaj verisidir; bugünkü kod bazı
+durumlarda bunları **sessizce siler**. Kimse fark etmez (ekranda/panelde iz yok). Hedef: gönderilmemiş kayıt hiçbir
+otomatik durumda silinmez; silinmek zorunda kalırsa sayısı olay günlüğüyle panele gider.
+
+### Bulgular (kod okuması 2026-11-12, cihazda tetiklenmedi)
+
+| # | Sorun | Yer | Sonuç |
+|---|---|---|---|
+| K1 | Tanımlama okutması kuyruğa yazılmaz ama kuyruk sıra numarasını (`seq`) tüketir | `session.cpp` `enroll_scan` (`++s_seq`) | Açılışta "sırada boşluk" (`gap`) görülür |
+| K2 | `gap`, `cursorBad`, `corrupt` görülünce **tüm kuyruk silinir** (yorumda "geliştirme cihazı", release'te de çalışır) | `main.cpp` `queue_setup` (`queue_erase_all`) | K1 + gönderilmemiş kayıt + yeniden başlama = hepsi gider |
+| K3 | Gönderim yürüyüşü (`queue_peek`/`queue_ack`) yalnız etiketi kontrol eder, CRC'yi değil | `queue.cpp` | Bozuk bayt içeren kayıt sunucuya gidebilir |
+| K4 | Kayıt "gönderildi" işaretlenip günün sayımı yazılmadan güç giderse kişinin `pending`'i 1'de kalır; kuyruk silinince de `att` temizlenmez | `session.cpp` `on_scan_result`, `attendance.cpp` | Sunucu düzeltmesi gece yarısına kadar uygulanmaz, yön ters görünebilir |
+| K5 | `pending` artışı yalnız aktif kişi okutmasında, düşüşü sunucu `staffId`'sine göre; eşleşmeyince başka kişinin sayacı düşer | `attendance.cpp` `att_on_scan_result` | Kuyrukta kayıt varken sunucu sayımı yerelin üstüne yazar |
+| K6 | Gece yarısına yakın dünden gelen `checkin` günü dünün tarihine sıfırlar; `att_decide` gün kontrolü yapmaz | `attendance.cpp` `att_on_checkin`, `att_decide` | Bugünün sayımı silinebilir |
+
+### Önerilen kararlar (kullanıcı onayı gerekir)
+
+- **D1 — Tanımlama kimliği ayrı aralıktan:** tanımlama okutmasının `scanId`'si yine `<bootId>-<sıra>` biçiminde ama sıra
+  900001'den başlayan ayrı sayaçtan gelir; kuyruk sırasına dokunmaz. Sözleşme biçimi değişmez; sözleşmeye "sıra
+  ardışık olmak zorunda değildir" notu (sunucu zaten yalnız tekilliğe bakıyor; sahte sunucu sırayı ayrıştırmıyor).
+- **D2 — Kurtarma: gönderilmemiş kayıt otomatik silinmez.**
+  - `gap` / `cursorBad`: yalnız olay (`queueGap`), kuyruk olduğu gibi kullanılır (yürüyüş zaten bunlara dayanıklı).
+  - Tek bozuk kayıt (CRC/etiket): o yuva "ölü" işaretlenir (yalnız bit temizleme, blok silinmez), olay `queueBadSlot`
+    (a = bozuk sayısı); diğer kayıtlar korunur.
+  - Yapısal bozukluk (aynı blok sırası iki kez, okunamayan blok başlığı): **yeniden kurma** — geçerli gönderilmemiş
+    kayıtlar PSRAM'e okunur (en çok ~4.000 × 32 B), bölüm silinir, kayıtlar **aynı bootId/seq ile** sırayla yeniden
+    yazılır (scanId değişmez, sunucu tekrarı ayıklar). Olay `queueRebuilt` (a = kurtarılan, b = kaybedilen).
+    Risk: bu ~2 sn içinde elektrik giderse kayıtlar gider (bugün her durumda gidiyor). Kabul edilirse uygulanır.
+  - `queueWiped` olayı yalnız "Cihazı sıfırla"da kalır.
+- **D3 — CRC'siz kayıt gönderilmez:** `queue_peek`/`queue_ack` CRC tutmayan kaydı atlar ve ölü işaretler, olay `queueBadSlot`.
+- **D4 — Günün sayımı kuyruktan doğrulanır:** açılışta her kişinin `pending`'i kuyruktaki gönderilmemiş kayıtlardan
+  yeniden hesaplanır (kuyruk tek doğru kaynak; K4 ve kuyruk silindikten sonraki takılma biter). Ack'te `pending` yalnız
+  kaydın kendi `flags`'inde yön biti varsa (yani yazılırken artırıldıysa) ve kaydın UID'sinin kişisi için düşer (K5).
+  `att_on_checkin` dünün tarihli `at` için günü sıfırlamaz, yalnız yok sayar; `att_decide` başında `ensure_day` (K6).
+
+### Uygulama (iki geliştirici, ayrı dosyalar, paralel)
+
+| Parça | İş | Dosyalar |
+|---|---|---|
+| A | D2, D3; yeni olay kodları (`queueGap`, `queueBadSlot`, `queueRebuilt`); dev test komutları: `kuyruk ekle N` (test UID'li sahte kayıt), `kuyruk boz` (son kaydın CRC'sini boz), `kuyruk bosluk` (sırada boşluk bırakan kayıt) | `queue.*`, `main.cpp`, `evlog.*`, `cli.cpp` |
+| B | D1, D4 | `session.cpp`, `attendance.*` |
+| C | Sözleşme notu (§2.6 sıra ardışık değil, §2.13 yeni kodlar), sahte sunucu testi (ardışık olmayan scanId), `PANEL-DEVIR.md` | `docs/`, `tools/mock-server/**` (ana oturum) |
+
+### Doğrulama
+
+1. Dev/release derleme, `npm test`.
+2. Kartta (sahte sunucu kapalı): `kuyruk ekle 10` → `kuyruk bosluk` → yeniden başlat → 11 kayıt duruyor, `queueGap` olayı;
+   sunucu açılınca 11 kayıt **bir kez** geliyor (yönetim ucundan sayılır).
+3. `kuyruk ekle 5` → `kuyruk boz` → yeniden başlat → 4 kayıt gidiyor, bozuk olan gitmiyor, `queueBadSlot`.
+4. Önceki tetik (K1): tanımlama modunda kart + bekleyen kayıt + yeniden başlat → `queue: BOZUK` görünmüyor.
+5. Yeniden kurma: geliştirmede yapısal bozukluk elle üretilir (`kuyruk cift`, yalnız dev), kayıtlar korunuyor.
+6. Sayım: WiFi kapalı 3 okutma → fiş çek/tak → `att` çıktısında `bekleyen` = kuyruktaki sayı; WiFi açılınca 0.
+7. Kullanıcı: normal okutma + WiFi kesik okutma + fiş çekme senaryosu (5 dk).
+
+Sonra sürüm 0.5.0 (bugünkü okuyucu + olay günlüğü işiyle birlikte ya da ayrı commit), `web-yukleme` paketi.

@@ -18,6 +18,8 @@ export const MAX_STAFF = 50;
 export const MAX_ROSTER_BYTES = 16384;
 export const MAX_MESSAGE_BYTES = 4096;
 export const MAX_PARTS = 8;
+export const MAX_EVENTS = 500;
+export const MAX_EVENT_ITEMS = 20;
 const BAD_RESETS = ['panic', 'watchdog', 'brownout'];
 const DAY_MS = 86_400_000;
 
@@ -58,6 +60,7 @@ function emptyData() {
     mismatches: [], // scan.shownDirection differed from the server's direction (§2.6)
     resetLog: [], // { bootId, reason, at } for panic / watchdog / brownout reports
     qrUses: {}, // "<deviceId>|<staffId>|<window>" -> true
+    events: {}, // deviceId -> last MAX_EVENTS device events (§2.13), arrival order
   };
 }
 
@@ -398,6 +401,40 @@ export class Core extends EventEmitter {
     const ref = rep?.receivedAt ?? dev.lastHello?.receivedAt;
     if (ref && now - Date.parse(ref) > 20 * 60_000) add('noReport', '20 dakikadır rapor yok');
     return out;
+  }
+
+  /**
+   * Contract §2.13: validates and stores an `events` message. Returns { upTo } or { error }.
+   * Dedup key is (deviceId, boot, id); a repeated event is not stored again but still counts for upTo.
+   * Unknown codes are kept as they are.
+   */
+  addEvents(items) {
+    if (!Array.isArray(items) || items.length < 1 || items.length > MAX_EVENT_ITEMS) return { error: `events.items 1-${MAX_EVENT_ITEMS} olay içermeli` };
+    const u32 = (v) => isInt(v, 0, 4294967295);
+    const i32 = (v) => isInt(v, -2147483648, 2147483647);
+    for (const e of items) {
+      if (!e || typeof e !== 'object' || Array.isArray(e) || !u32(e.id) || !u32(e.boot)
+        || typeof e.code !== 'string' || !e.code || e.code.length > 32
+        || !(e.at == null || typeof e.at === 'string') || !(e.upMs == null || u32(e.upMs))
+        || !(e.a == null || i32(e.a)) || !(e.b == null || i32(e.b))) return { error: 'events.items biçimi geçersiz' };
+    }
+    const deviceId = this.device.deviceId;
+    const list = (this.data.events[deviceId] ??= []);
+    const receivedAt = iso(this.now());
+    let added = false;
+    for (const e of items) {
+      if (list.some((x) => x.boot === e.boot && x.id === e.id)) continue;
+      list.push({ id: e.id, boot: e.boot, at: e.at ?? null, upMs: e.upMs ?? 0, code: e.code, a: e.a ?? 0, b: e.b ?? 0, receivedAt });
+      added = true;
+    }
+    if (list.length > MAX_EVENTS) list.splice(0, list.length - MAX_EVENTS);
+    if (added) this.markChanged();
+    return { upTo: Math.max(...items.map((e) => e.id)) };
+  }
+
+  /** Admin view of §2.13: newest first. */
+  eventsOf(deviceId) {
+    return [...(this.data.events[deviceId] ?? [])].reverse();
   }
 
   touchSeen() {

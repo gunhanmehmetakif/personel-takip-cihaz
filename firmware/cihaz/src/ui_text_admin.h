@@ -34,6 +34,37 @@
   X(T_ADMIN_WIFI, b600_14, "WiFi değiştir") \
   X(T_ADMIN_SERVER, b600_14, "Sunucu adresi") \
   X(T_ADMIN_RESTART, b600_14, "Yeniden başlat") \
+  X(T_ADMIN_DIAG, b600_14, "Teşhis") \
+  X(T_ADMIN_DIAG_BACK, b600_15, "Geri") \
+  X(T_ADMIN_DIAG_REINIT, b600_15, "Okuyucuyu yeniden kur") \
+  X(T_ADMIN_DIAG_READER_FMT, b400_13, "Kart okuyucu: %s") \
+  X(T_ADMIN_DIAG_WORKING, b400_13, "Çalışıyor") \
+  X(T_ADMIN_DIAG_NOT_WORKING, b400_13, "Çalışmıyor") \
+  X(T_ADMIN_DIAG_RESETS_FMT, b400_13, "Yeniden kurma: %u") \
+  X(T_ADMIN_DIAG_READY_FMT, b400_13, "Hazır bildirimi: %s") \
+  X(T_ADMIN_DIAG_IRQ, b400_13, "IRQ") \
+  X(T_ADMIN_DIAG_POLL, b400_13, "Yoklama") \
+  X(T_ADMIN_DIAG_WIRE_FMT, b400_13, "Sıfırlama teli: %s") \
+  X(T_ADMIN_DIAG_YES, b400_13, "Var") \
+  X(T_ADMIN_DIAG_NO, b400_13, "Yok") \
+  X(T_ADMIN_DIAG_LAST_FMT, b400_13, "Son kart: %u sn önce") \
+  X(T_ADMIN_DIAG_LAST_NONE, b400_13, "Son kart: -") \
+  X(T_ADMIN_DIAG_BOOT_FMT, b400_13, "Açılış: %s (önceki: %s)") \
+  X(T_ADMIN_DIAG_EVENTS, b600_16, "Son olaylar") \
+  X(T_ADMIN_DIAG_EVENT_FMT, b400_13, "%s  %s  %ld") \
+  X(T_ADMIN_EV_BOOT, b400_13, "Açılış") \
+  X(T_ADMIN_EV_NFC_LOST, b400_13, "Okuyucu gitti") \
+  X(T_ADMIN_EV_NFC_BACK, b400_13, "Okuyucu geldi") \
+  X(T_ADMIN_EV_WIFI_DOWN, b400_13, "WiFi koptu") \
+  X(T_ADMIN_EV_WIFI_UP, b400_13, "WiFi geldi") \
+  X(T_ADMIN_EV_WS_DOWN, b400_13, "Sunucu koptu") \
+  X(T_ADMIN_EV_WS_UP, b400_13, "Sunucu geldi") \
+  X(T_ADMIN_EV_TIME_SET, b400_13, "Saat alındı") \
+  X(T_ADMIN_EV_QUEUE_FULL, b400_13, "Kuyruk dolu") \
+  X(T_ADMIN_EV_QUEUE_WIPED, b400_13, "Kuyruk silindi") \
+  X(T_ADMIN_EV_ROSTER_ERROR, b400_13, "Liste hatası") \
+  X(T_ADMIN_EV_ENROLL_TIMEOUT, b400_13, "Tanımlama yanıtsız") \
+  X(T_ADMIN_EV_LOW_HEAP, b400_13, "Bellek az") \
   X(T_ADMIN_UNPAIR, b600_14, "Eşleşmeyi kaldır")   X(T_ADMIN_FACTORY_RESET, b600_14, "Cihazı sıfırla") \
   /* confirm dialogs (OnayPenceresi, OnayYenidenBaslat) */ \
   X(T_ADMIN_BACK, b600_16, "Vazgeç") \

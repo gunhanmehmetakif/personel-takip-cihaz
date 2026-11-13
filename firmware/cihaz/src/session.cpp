@@ -5,6 +5,7 @@
 #include "attendance.h"
 #include "board.h"
 #include "diag.h"
+#include "evlog.h"
 #include "queue.h"
 #include "roster.h"
 #include "settings.h"
@@ -20,6 +21,7 @@
 #define RESEND_MS 5000        // drain: no scanResult in 5 s -> send the same record again
 #define REPORT_MS 900000      // contract 2.9: every 15 min
 #define REPORT_FIRST_MS 3000  // first report after welcome
+#define EVENTS_MS 30000
 #define ROSTER_SYNC_MIN_MS 60000
 #define QUEUE_OLD_SEC (3u * 86400u)
 #define DIR_IN_BIT 1 // QueueRecord.flags bits 0-1: direction shown on screen (0 none, 1 in, 2 out)
@@ -27,11 +29,19 @@
 #define DIR_MASK 3
 #define IDLE_AFTER_CARD_MS 2000
 #define ENROLL_WINDOW_S 60
+#define ENROLL_WAIT_MS 5000
+
+extern const char *boot_reset_name();
+extern const char *boot_prev_reset_name();
 
 static uint32_t s_bootId;
 static bool s_queueOk;
 static bool s_nfcOk;
+static bool s_nfcKnown;
 static bool s_wsUp, s_welcomed;
+static bool s_reportSent, s_wifiKnown, s_wifiWasUp, s_timeLogged, s_lowHeapLogged;
+static uint8_t s_eventsWaiting;
+static uint32_t s_nextEvents, s_wifiDownAt, s_wsDownAt;
 static bool s_revoked;      // 401: token revoked, waiting for a new pairing
 static bool s_pairing;      // POST /pair in flight
 static uint32_t s_lastCardMs;
@@ -57,6 +67,7 @@ static Inflight s_in;
 struct EnrollScan
 {
   bool active;
+  uint32_t sentMs;
   char id[24];
 };
 static EnrollScan s_enrScan;
@@ -347,7 +358,7 @@ static void send_hello()
   if (roster_ready()) snprintf(rosterVer, sizeof(rosterVer), "%u", (unsigned)roster_version());
   char text[512];
   snprintf(text, sizeof(text),
-           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\",\"localResult\"],"
+           "{\"t\":\"hello\",\"d\":{\"model\":\"%s\",\"fw\":\"%s\",\"capabilities\":[\"nfc\",\"qr\",\"audio\",\"localResult\",\"events\"],"
            "\"deviceTime\":%s,\"bootId\":%u,\"queueLength\":%u,\"stateVersion\":%u,\"rosterVersion\":%s,"
            "\"rssi\":%d,\"localIp\":\"%s\"}}",
            HW_MODEL, FW_VERSION, devTime, (unsigned)s_bootId, (unsigned)(s_queueOk ? queue_unacked() : 0),
@@ -428,6 +439,40 @@ static void send_report()
   char sum[96];
   snprintf(sum, sizeof(sum), "rssi=%d heap=%u kuyruk=%u", ns.rssi, (unsigned)ESP.getFreeHeap(), (unsigned)pending);
   send_json("report", text, sum);
+  cJSON_free(text);
+}
+
+static void send_events(uint32_t now)
+{
+  EvRecord items[20];
+  size_t count = evlog_unsent(items, 20);
+  if (!count) return;
+  cJSON *root = cJSON_CreateObject();
+  if (!root) return;
+  cJSON_AddStringToObject(root, "t", "events");
+  cJSON *d = cJSON_AddObjectToObject(root, "d");
+  cJSON *array = cJSON_AddArrayToObject(d, "items");
+  for (size_t i = 0; i < count; i++)
+  {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "id", items[i].id);
+    cJSON_AddNumberToObject(o, "boot", items[i].boot);
+    add_iso(o, "at", items[i].unixTime);
+    cJSON_AddNumberToObject(o, "upMs", items[i].upMs);
+    cJSON_AddStringToObject(o, "code", evlog_code_name(items[i].code));
+    cJSON_AddNumberToObject(o, "a", items[i].a);
+    cJSON_AddNumberToObject(o, "b", items[i].b);
+    cJSON_AddItemToArray(array, o);
+  }
+  char *text = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (!text) return;
+  if (net_send(text))
+  {
+    s_eventsWaiting++;
+    s_nextEvents = now + EVENTS_MS;
+    Serial.printf("ws >> events %u olay\n", (unsigned)count);
+  }
   cJSON_free(text);
 }
 
@@ -520,6 +565,7 @@ static bool queue_card(const NfcCard &card, uint32_t now, uint8_t flags, QueueRe
   Serial.printf("kart: uid=%s sira=%u-%06u ekleme=%u us sonuc=%d bekleyen=%u\n", card.uidHex, (unsigned)r.bootId,
                 (unsigned)r.seq, (unsigned)us, (int)res, (unsigned)queue_unacked());
   if (res == Q_OK) return true;
+  if (res == Q_FULL) evlog_add(EV_QUEUE_FULL);
   show(res == Q_FULL ? RES_QUEUE_FULL : RES_QUEUE_ERROR);
   return false;
 }
@@ -531,6 +577,7 @@ static void enroll_scan(const NfcCard &card, uint32_t now)
   uint32_t seq = ++s_seq;
   scan_id(s_enrScan.id, sizeof(s_enrScan.id), s_bootId, seq);
   s_enrScan.active = true;
+  s_enrScan.sentMs = millis();
   char text[320], sum[96];
   build_scan(s_bootId, seq, card.uidHex, now, false, 0, text, sizeof(text), sum, sizeof(sum));
   send_json("scan", text, sum);
@@ -614,7 +661,13 @@ void session_on_card(const NfcCard &card)
 }
 
 void session_on_card_removed() { s_cardPresent = false; }
-void session_on_nfc_status(bool found) { s_nfcOk = found; }
+void session_on_nfc_status(bool found)
+{
+  if ((!s_nfcKnown || s_nfcOk != found) && s_welcomed) s_nextReport = millis();
+  s_nfcOk = found;
+  s_nfcKnown = true;
+  Serial.printf("nfc: durum %s\n", found ? "ok" : "YOK");
+}
 
 // Answer to the unknown card that is waiting on the screen.
 static void show_live_result(const cJSON *d, const char *status)
@@ -641,7 +694,11 @@ static void show_enroll_result(const cJSON *d, const char *status)
     show(RES_CONFLICT, other ? other : "");
     tone_play(TONE_ERR);
   }
-  // anything else ("rejected", newer statuses): nothing on screen
+  else
+  {
+    Serial.printf("tanimlama: sonuc %s, ekran yok\n", status);
+    tone_play(TONE_ERR);
+  }
 }
 
 static void on_scan_result(const cJSON *d)
@@ -788,6 +845,7 @@ static void on_roster(const char *type, const cJSON *d)
   else if (result == ROSTER_SYNC) send_roster_sync();
   else if (result == ROSTER_INVALID || result == ROSTER_STORE_ERROR)
   {
+    evlog_add(EV_ROSTER_ERROR);
     s_rosterIssue = true;
     char message[96], reply[192];
     jesc(message, sizeof(message), roster_last_error());
@@ -824,6 +882,7 @@ static void on_text(const char *text)
     const cJSON *state = cJSON_GetObjectItemCaseSensitive(d, "state");
     if (cJSON_IsObject(state)) apply_state(state);
     s_welcomed = true;
+    evlog_add(EV_WS_UP, s_wsDownAt ? (millis() - s_wsDownAt) / 1000 : 0);
     s_protoBlocked = false; // a welcome proves the protocol is accepted
     refresh_fw_flags();
     s_nextReport = millis() + REPORT_FIRST_MS;
@@ -834,11 +893,22 @@ static void on_text(const char *text)
     apply_state(d);
   }
   else if (strcmp(t, "dayState") == 0) att_on_day_state(d);
+  else if (strcmp(t, "eventsAck") == 0)
+  {
+    const cJSON *upTo = cJSON_GetObjectItemCaseSensitive(d, "upTo");
+    if (cJSON_IsNumber(upTo) && upTo->valuedouble >= 0 && upTo->valuedouble <= 4294967295.0 &&
+        upTo->valuedouble == (double)(uint32_t)upTo->valuedouble)
+    {
+      evlog_ack((uint32_t)upTo->valuedouble);
+      s_eventsWaiting = 0;
+    }
+  }
   else if (strcmp(t, "scanResult") == 0) on_scan_result(d);
   else if (strcmp(t, "checkin") == 0) on_checkin(d);
   else if (strcmp(t, "command") == 0) on_command(d);
   else if (strcmp(t, "rosterError") == 0)
   {
+    evlog_add(EV_ROSTER_ERROR);
     s_rosterIssue = true;
     Serial.println("ws << rosterError");
   }
@@ -987,11 +1057,16 @@ void session_on_net(NetEvent &ev)
   case NE_WS_UP:
     s_wsUp = true;
     s_welcomed = false;
+    s_reportSent = false;
+    s_eventsWaiting = 0;
     Serial.println("ws: baglandi");
     send_hello();
     break;
   case NE_WS_DOWN:
   {
+    if (s_wsUp) evlog_add(EV_WS_DOWN, ev.v == WD_REPLACED ? 4409 : ev.v == WD_PROTOCOL ? 4426 : 0);
+    s_wsDownAt = millis();
+    s_eventsWaiting = 0;
     bool wasLive = s_in.active && s_in.live;
     s_wsUp = s_welcomed = false;
     s_in.active = false;
@@ -1068,6 +1143,7 @@ static void update_screen()
   if (s_revoked) ui_set_notice(NOTICE_ERROR, T_NOTICE_REVOKED);
   else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, T_NOTICE_NO_WIFI);
   else if (!g_set.paired) ui_set_notice(NOTICE_WARN, s_pairing ? T_NOTICE_PAIRING : T_NOTICE_UNPAIRED);
+  else if (s_nfcKnown && !s_nfcOk) ui_set_notice(NOTICE_ERROR, T_NOTICE_NFC);
   else if (!time_synced()) ui_set_notice(NOTICE_WARN, T_NOTICE_TIME);
   else if (!roster_ready()) ui_set_notice(NOTICE_WARN, T_NOTICE_ROSTER_WAIT);
   else if (s_rosterIssue) ui_set_notice(NOTICE_ERROR, T_NOTICE_ROSTER);
@@ -1090,12 +1166,20 @@ static void update_screen()
 void session_tick()
 {
   uint32_t now = millis();
+  evlog_tick(now);
 
   if (s_in.active && s_in.live && now - s_in.sentMs >= UNKNOWN_WAIT_MS)
   {
     s_in.live = false; // a late answer still acks the record, it just is not shown any more
     Serial.println("kart: 2 sn icinde sonuc gelmedi, tanimsiz kart");
     show_unknown();
+  }
+  if (s_enrScan.active && now - s_enrScan.sentMs >= ENROLL_WAIT_MS)
+  {
+    s_enrScan.active = false;
+    Serial.println("tanimlama: 5 sn icinde sonuc gelmedi");
+    evlog_add(EV_ENROLL_TIMEOUT);
+    tone_play(TONE_ERR);
   }
   drain_tick();
 
@@ -1104,6 +1188,31 @@ void session_tick()
   {
     lastSecond = now;
     att_tick(time_unix());
+    NetStatus ns = net_status();
+    if (!s_wifiKnown)
+    {
+      s_wifiKnown = true;
+      s_wifiWasUp = ns.wifiUp;
+      s_wifiDownAt = now;
+      if (ns.wifiUp) evlog_add(EV_WIFI_UP, ns.rssi, now / 1000);
+    }
+    else if (ns.wifiUp != s_wifiWasUp)
+    {
+      if (ns.wifiUp) evlog_add(EV_WIFI_UP, ns.rssi, (now - s_wifiDownAt) / 1000);
+      else { evlog_add(EV_WIFI_DOWN); s_wifiDownAt = now; }
+      s_wifiWasUp = ns.wifiUp;
+    }
+    if (!s_timeLogged && time_synced())
+    {
+      evlog_add(EV_TIME_SET, time_source() == TS_NTP ? 1 : 2);
+      s_timeLogged = true;
+    }
+    uint32_t freeHeap = ESP.getFreeHeap();
+    if (!s_lowHeapLogged && freeHeap < 40960)
+    {
+      evlog_add(EV_LOW_HEAP, freeHeap);
+      s_lowHeapLogged = true;
+    }
   }
   if (roster_tick(now) && link_ready()) send_roster_sync();
 
@@ -1111,7 +1220,10 @@ void session_tick()
   {
     s_nextReport = now + REPORT_MS;
     send_report();
+    if (!s_reportSent) { s_reportSent = true; s_nextEvents = now; }
   }
+  if (link_ready() && s_reportSent && s_eventsWaiting < 2 && (int32_t)(now - s_nextEvents) >= 0)
+    send_events(now);
   if (s_rebootAt && now >= s_rebootAt)
   {
     Serial.println("komut: yeniden baslatiliyor");
@@ -1173,4 +1285,5 @@ void session_print_status()
   Serial.printf("durum: liste=%s surum=%u kisi=%u bugunOkutma=%u acilistanBeriYenidenBaglanma=%u\n",
                 roster_ready() ? "hazir" : "yok", (unsigned)roster_version(), (unsigned)roster_count(),
                 (unsigned)att_today_scans(), (unsigned)net_ws_reconnects());
+  Serial.printf("durum: reset=%s onceki=%s\n", boot_reset_name(), boot_prev_reset_name());
 }
