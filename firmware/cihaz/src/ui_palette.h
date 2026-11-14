@@ -52,12 +52,6 @@ inline constexpr uint32_t DEVICE_WARN_BAR = 0x8A6532;      // bottom progress ba
 inline constexpr uint32_t DEVICE_WARN_SUB_TEXT = 0xF3DFC0; // sub text
 inline constexpr uint32_t UPDATE_ICON_BG = 0x3A2E14;       // icon disc (GuncellemeGerekli)
 
-// Saved (Kaydedildi)
-inline constexpr uint32_t SAVED_BG = 0x2D4657;         // screen background
-inline constexpr uint32_t SAVED_ICON_BG = 0x3B5A6E;    // icon disc
-inline constexpr uint32_t SAVED_BAR = 0x436479;        // bottom progress bar
-inline constexpr uint32_t SAVED_SUB_TEXT = 0xD3E1EA;   // sub text
-
 // Birthday celebration (entry result of a staff member on their birthday)
 inline constexpr uint32_t BDAY_BG = 0xA33A8F;          // screen background (white text contrast ~5.9)
 inline constexpr uint32_t BDAY_ICON_BG = 0xBD55A8;     // cake icon disc

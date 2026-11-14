@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <string.h>
 #include "esp_partition.h"
+#include "evlog.h"
 
 static const uint32_t kMagic = 0x31535150; // 'PQS1' little-endian
 static const uint8_t kTagValid = 0xA5;
@@ -40,6 +41,9 @@ static int headSec = -1;
 static uint32_t maxSeq;
 static uint32_t curSeq, curSlot; // ack cursor: next slot to examine, by sector seq
 static uint32_t totRecords, totUnacked;
+static bool readOnly;
+static bool hasLast;
+static uint32_t lastBoot, lastSeq;
 static uint8_t buf[QUEUE_SECTOR_SIZE];
 
 static uint16_t crc16(const uint8_t *p, size_t n)
@@ -146,8 +150,59 @@ bool queue_erase_all()
   bool ok = esp_partition_erase_range(part, 0, nSec * QUEUE_SECTOR_SIZE) == ESP_OK;
   memset(secs, 0, sizeof(secs));
   headSec = -1;
+  maxSeq = 0;
   totRecords = totUnacked = 0;
+  readOnly = false;
+  hasLast = false;
   return ok;
+}
+
+static bool markDead(uint32_t s, uint32_t i)
+{
+  uint8_t dead = kTagDead;
+  if (esp_partition_write(part, slotOffset(s, i) + 1, &dead, 1) != ESP_OK) return false;
+  Sector &sec = secs[s];
+  if (sec.valid) { sec.valid--; totRecords--; }
+  if (sec.unacked) { sec.unacked--; totUnacked--; }
+  evlog_add(EV_QUEUE_BAD_SLOT, 1);
+  return true;
+}
+
+static bool rebuildQueue(QueueRecovery &r, const int *order, uint32_t nUsed)
+{
+  size_t capacity = (size_t)nSec * QUEUE_SLOTS_PER_SECTOR;
+  QueueRecord *saved = (QueueRecord *)ps_malloc(capacity * sizeof(QueueRecord));
+  if (!saved) return false;
+  uint32_t count = 0;
+  uint32_t lost = 0;
+  bool seen[QUEUE_MAX_SECTORS] = {};
+  for (uint32_t k = 0; k < nUsed + nSec; k++)
+  {
+    uint32_t s = k < nUsed ? (uint32_t)order[k] : k - nUsed;
+    if (seen[s]) continue;
+    seen[s] = true;
+    if (!readSector(s)) { free(saved); return false; }
+    if (allFF(buf, QUEUE_SECTOR_SIZE)) continue;
+    for (uint32_t i = 0; i < QUEUE_SLOTS_PER_SECTOR; i++)
+    {
+      const uint8_t *slot = buf + QUEUE_HEADER_SIZE + i * QUEUE_SLOT_SIZE;
+      SlotKind kind = classify(slot);
+      if (kind == SLOT_VALID && slot[0] == 0xFF)
+        memcpy(&saved[count++], slot, sizeof(QueueRecord));
+      else if (kind == SLOT_INVALID && !allFF(slot, QUEUE_SLOT_SIZE) && slot[0] == 0xFF)
+        lost++;
+    }
+  }
+  if (!queue_erase_all()) { free(saved); return false; }
+  for (uint32_t i = 0; i < count; i++)
+  {
+    if (queue_append(saved[i]) != Q_OK) { free(saved); return false; }
+  }
+  free(saved);
+  r.rebuiltOk = true;
+  r.rebuiltRecovered = count;
+  r.rebuiltLost = lost;
+  return true;
 }
 
 QueueRecovery queue_recover()
@@ -161,6 +216,8 @@ QueueRecovery queue_recover()
     return r;
   }
   r.partOk = true;
+  readOnly = false;
+  hasLast = false;
 
   memset(secs, 0, sizeof(secs));
   headSec = -1;
@@ -175,6 +232,7 @@ QueueRecovery queue_recover()
     if (!readSector(s))
     {
       r.corrupt = true;
+      r.structural = true;
       secs[s].state = SEC_BAD;
       continue;
     }
@@ -192,7 +250,7 @@ QueueRecovery queue_recover()
       order[nUsed++] = (int)s;
     }
     else
-      secs[s].state = SEC_BAD; // retired, torn header, or partially erased
+      secs[s].state = SEC_BAD; // retired, torn header, or partially erased: holds no unacked data, just needs erase
   }
 
   // Order by sectorSeq (insertion sort); duplicates are corruption.
@@ -208,7 +266,7 @@ QueueRecovery queue_recover()
     order[j + 1] = v;
   }
   for (uint32_t i = 1; i < nUsed; i++)
-    if (secs[order[i]].seq == secs[order[i - 1]].seq) r.corrupt = true;
+    if (secs[order[i]].seq == secs[order[i - 1]].seq) { r.corrupt = true; r.structural = true; }
   if (nUsed) headSec = order[nUsed - 1];
 
   // Pass 2: walk the queue in order.
@@ -221,6 +279,7 @@ QueueRecovery queue_recover()
     if (!readSector(s))
     {
       r.corrupt = true;
+      r.structural = true;
       continue;
     }
     Sector &sec = secs[s];
@@ -232,13 +291,14 @@ QueueRecovery queue_recover()
       SlotKind c = classify(slot);
       if (c == SLOT_EMPTY)
       {
-        if (!isHead) r.corrupt = true;
+        if (!isHead) { r.corrupt = true; r.structural = true; }
         seenEmpty = true;
         continue;
       }
       if (seenEmpty)
       {
         r.corrupt = true; // non-empty slot after an empty one
+        r.structural = true;
         continue;
       }
       if (c == SLOT_INVALID)
@@ -247,10 +307,22 @@ QueueRecovery queue_recover()
         if (!tail)
         {
           r.corrupt = true;
+          if (!r.structural)
+          {
+            uint8_t dead = kTagDead;
+            if (esp_partition_write(part, slotOffset(s, i) + 1, &dead, 1) == ESP_OK)
+            {
+              r.badSlots++;
+              r.deadSlots++;
+              if (isHead) sec.fill = i + 1;
+            }
+            else { r.corrupt = true; readOnly = true; }
+          }
           continue;
         }
         uint8_t dead = kTagDead; // only clears bits, so a torn 0xA5/0xFF tag can always reach 0x00
-        if (esp_partition_write(part, slotOffset(s, i) + 1, &dead, 1) != ESP_OK) r.corrupt = true;
+        if (esp_partition_write(part, slotOffset(s, i) + 1, &dead, 1) != ESP_OK)
+        { r.corrupt = true; readOnly = true; }
         r.tornTails++;
         r.deadSlots++;
         sec.fill = i + 1;
@@ -298,12 +370,31 @@ QueueRecovery queue_recover()
       r.hasNewest = true;
       r.newestBoot = rec.bootId;
       r.newestSeq = rec.seq;
+      hasLast = true;
+      lastBoot = rec.bootId;
+      lastSeq = rec.seq;
     }
   }
   if (!cursorSet && headSec >= 0)
   {
     curSeq = secs[headSec].seq;
     curSlot = secs[headSec].fill;
+  }
+
+  if (r.structural)
+  {
+    if (rebuildQueue(r, order, nUsed))
+    {
+      QueueRecovery rebuilt = queue_recover();
+      rebuilt.structural = true;
+      rebuilt.corrupt = true;
+      rebuilt.rebuiltOk = true;
+      rebuilt.rebuiltRecovered = r.rebuiltRecovered;
+      rebuilt.rebuiltLost = r.rebuiltLost;
+      rebuilt.recoveryMs = millis() - t0;
+      return rebuilt;
+    }
+    readOnly = true;
   }
 
   r.records = totRecords;
@@ -352,7 +443,7 @@ static QueueResult openNextSector()
 
 QueueResult queue_append(QueueRecord &rec)
 {
-  if (!part) return Q_IO;
+  if (!part || readOnly) return Q_IO;
   if (headSec < 0 || secs[headSec].fill >= QUEUE_SLOTS_PER_SECTOR)
   {
     QueueResult r = openNextSector();
@@ -369,6 +460,9 @@ QueueResult queue_append(QueueRecord &rec)
   sec.unacked++;
   totRecords++;
   totUnacked++;
+  hasLast = true;
+  lastBoot = rec.bootId;
+  lastSeq = rec.seq;
   return Q_OK;
 }
 
@@ -399,6 +493,12 @@ bool queue_peek(QueueRecord &out)
     if (esp_partition_read(part, slotOffset(s, slot), &rec, sizeof(rec)) != ESP_OK) return false;
     if (rec.tag == kTagValid && rec.ackMark == 0xFF)
     {
+      if (classify((const uint8_t *)&rec) != SLOT_VALID)
+      {
+        if (readOnly || !markDead(s, slot)) return false;
+        slot++;
+        continue;
+      }
       out = rec;
       return true;
     }
@@ -436,6 +536,13 @@ int queue_ack(uint32_t n, uint32_t *maxRecUs)
     if (esp_partition_read(part, slotOffset(s, curSlot), &rec, sizeof(rec)) != ESP_OK) return -1;
     if (rec.tag == kTagValid && rec.ackMark == 0xFF)
     {
+      if (classify((const uint8_t *)&rec) != SLOT_VALID)
+      {
+        if (readOnly || !markDead(s, curSlot)) return -1;
+        curSlot++;
+        continue;
+      }
+      if (readOnly) return -1;
       uint8_t zero = 0;
       if (esp_partition_write(part, slotOffset(s, curSlot), &zero, 1) != ESP_OK) return -1;
       secs[s].unacked--;
@@ -452,7 +559,7 @@ int queue_ack(uint32_t n, uint32_t *maxRecUs)
 int queue_maintain(uint32_t *eraseUs)
 {
   if (eraseUs) *eraseUs = 0;
-  if (!part) return -1;
+  if (!part || readOnly) return -1;
 
   int victim = -1;
   for (uint32_t s = 0; s < nSec && victim < 0; s++)
@@ -486,6 +593,95 @@ int queue_maintain(uint32_t *eraseUs)
 }
 
 uint32_t queue_unacked() { return totUnacked; }
+uint32_t queue_records() { return totRecords; }
+uint32_t queue_dead_slots()
+{
+  if (!part) return 0;
+  uint32_t count = 0;
+  for (uint32_t s = 0; s < nSec; s++)
+  {
+    if (secs[s].state != SEC_USED) continue;
+    if (!readSector(s)) continue;
+    for (uint32_t i = 0; i < secs[s].fill; i++)
+      if (buf[QUEUE_HEADER_SIZE + i * QUEUE_SLOT_SIZE + 1] == kTagDead) count++;
+  }
+  return count;
+}
 uint32_t queue_sectors_used() { return countState(SEC_USED); }
 uint32_t queue_sectors_free() { return countState(SEC_FREE); }
 uint32_t queue_sectors_need_erase() { return countState(SEC_BAD); }
+
+bool queue_last_written(uint32_t &bootId, uint32_t &seq)
+{
+  if (!hasLast) return false;
+  bootId = lastBoot;
+  seq = lastSeq;
+  return true;
+}
+
+uint32_t queue_for_each_unacked(QueueVisit fn, void *ctx)
+{
+  if (!part || !fn) return 0;
+  uint32_t count = 0;
+  int s = oldestAbove(0);
+  while (s >= 0)
+  {
+    for (uint32_t i = 0; i < secs[s].fill; i++)
+    {
+      QueueRecord rec;
+      if (esp_partition_read(part, slotOffset(s, i), &rec, sizeof(rec)) != ESP_OK) return count;
+      if (rec.ackMark == 0xFF && classify((const uint8_t *)&rec) == SLOT_VALID)
+      {
+        fn(rec, ctx);
+        count++;
+      }
+    }
+    s = oldestAbove(secs[s].seq);
+  }
+  return count;
+}
+
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+bool queue_debug_corrupt_newest()
+{
+  if (!part || readOnly) return false;
+  int bestSec = -1;
+  uint32_t bestSlot = 0;
+  for (uint32_t s = 0; s < nSec; s++)
+  {
+    if (secs[s].state != SEC_USED) continue;
+    for (uint32_t i = 0; i < secs[s].fill; i++)
+    {
+      QueueRecord rec;
+      if (esp_partition_read(part, slotOffset(s, i), &rec, sizeof(rec)) != ESP_OK) return false;
+      if (rec.tag == kTagValid && rec.ackMark == 0xFF &&
+          (bestSec < 0 || secs[s].seq > secs[bestSec].seq ||
+           (secs[s].seq == secs[bestSec].seq && i > bestSlot)))
+      { bestSec = (int)s; bestSlot = i; }
+    }
+  }
+  if (bestSec < 0) return false;
+  QueueRecord rec;
+  if (esp_partition_read(part, slotOffset(bestSec, bestSlot), &rec, sizeof(rec)) != ESP_OK) return false;
+  const uint8_t *crc = (const uint8_t *)&rec + 30;
+  uint32_t byte = crc[0] ? 0 : 1;
+  if (!crc[byte]) return false;
+  uint8_t value = crc[byte] & (crc[byte] - 1);
+  return esp_partition_write(part, slotOffset(bestSec, bestSlot) + 30 + byte, &value, 1) == ESP_OK;
+}
+
+bool queue_debug_duplicate_sector()
+{
+  if (!part || readOnly || headSec < 0) return false;
+  int freeSec = -1;
+  for (uint32_t s = 0; s < nSec; s++)
+    if (secs[s].state == SEC_FREE) { freeSec = (int)s; break; }
+  if (freeSec < 0) return false;
+  uint8_t hdr[QUEUE_HEADER_SIZE];
+  if (esp_partition_read(part, secOffset(headSec), hdr, sizeof(hdr)) != ESP_OK) return false;
+  if (esp_partition_write(part, secOffset(freeSec), hdr, sizeof(hdr)) != ESP_OK) return false;
+  secs[freeSec].state = SEC_BAD;
+  readOnly = true;
+  return true;
+}
+#endif

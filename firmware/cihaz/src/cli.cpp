@@ -9,6 +9,7 @@
 #include "session.h"
 #include "settings.h"
 #include "tone.h"
+#include "timekeeper.h"
 #include "ui.h"
 #include "ui_admin.h"
 #include "ui_screens.h"
@@ -27,6 +28,7 @@ static bool s_overflow;
 static bool s_wantPassword; // the next line is the WiFi password
 static char s_pendingSsid[33];
 static uint32_t s_pwStarted;
+extern uint32_t boot_current_id();
 #endif
 
 void cli_begin(bool queueOk) { s_queueOk = queueOk; }
@@ -39,6 +41,7 @@ static void help()
   Serial.println("          admin ac | admin pin|pinyanlis|menu|onay|yeniden|sifirla (sahte kancalar)");
   Serial.println("          nfc kur (okuyucuyu yeniden kur)");
   Serial.println("          mem | ui open|close enroll|result|identify|setup|wifi|pair|server | vitrin [1|2|3|kapat] | tampon <satir> <1|2> | bday [stop] (yalniz dev)");
+  Serial.println("          kuyruk | kuyruk ekle N | kuyruk boz | kuyruk bosluk | kuyruk cift");
 #else
   Serial.println("komutlar: status | att (gunun sayimi) | a (kuyrugu onayla) | t / e (bip) | k (tanimsiz kart sesi)");
 #endif
@@ -183,6 +186,55 @@ static void cmd_pair(const char *arg)
     }
   session_pair(arg);
 }
+
+static bool append_test(uint32_t skip, uint32_t counter)
+{
+  uint32_t lastBoot = 0, lastSeq = 0;
+  queue_last_written(lastBoot, lastSeq);
+  QueueRecord rec = {};
+  rec.bootId = boot_current_id();
+  rec.seq = lastSeq + 1 + skip;
+  rec.unixTime = time_unix();
+  rec.uptimeMs = millis();
+  rec.uidLen = 7;
+  rec.uid[0] = 0x01;
+  rec.uid[1] = 0x02;
+  rec.uid[2] = 0x03;
+  rec.uid[3] = 0x04;
+  rec.uid[4] = (uint8_t)(counter >> 16);
+  rec.uid[5] = (uint8_t)(counter >> 8);
+  rec.uid[6] = (uint8_t)counter;
+  return queue_append(rec) == Q_OK;
+}
+
+static void cmd_kuyruk(const char *arg)
+{
+  if (!s_queueOk) { Serial.println("kuyruk: bolum yok"); return; }
+  if (!*arg)
+  {
+    Serial.printf("kuyruk: kayit=%u bekleyen=%u olu=%u blok=%u bos=%u silinecek=%u\n",
+                  (unsigned)queue_records(), (unsigned)queue_unacked(), (unsigned)queue_dead_slots(),
+                  (unsigned)queue_sectors_used(), (unsigned)queue_sectors_free(),
+                  (unsigned)queue_sectors_need_erase());
+    return;
+  }
+  if (strncmp(arg, "ekle ", 5) == 0)
+  {
+    char *end;
+    unsigned long n = strtoul(arg + 5, &end, 10);
+    if (!n || n > 1000 || *end) { Serial.println("kuyruk: HATA, ekle 1-1000"); return; }
+    uint32_t added = 0;
+    for (; added < n; added++) if (!append_test(0, added + 1)) break;
+    Serial.printf("kuyruk: %u/%lu eklendi, bekleyen=%u\n", (unsigned)added, n, (unsigned)queue_unacked());
+  }
+  else if (!strcmp(arg, "bosluk"))
+    Serial.printf("kuyruk: bosluk %s\n", append_test(5, queue_records() + 1) ? "eklendi" : "HATA");
+  else if (!strcmp(arg, "boz"))
+    Serial.printf("kuyruk: boz %s\n", queue_debug_corrupt_newest() ? "tamam" : "HATA");
+  else if (!strcmp(arg, "cift"))
+    Serial.printf("kuyruk: cift %s, yeniden baslatin\n", queue_debug_duplicate_sector() ? "tamam" : "HATA");
+  else Serial.println("kuyruk: HATA, kuyruk | ekle N | boz | bosluk | cift");
+}
 #endif
 
 static void process_line(char *line)
@@ -256,6 +308,7 @@ static void process_line(char *line)
   else if (strcmp(line, "admin") == 0) cmd_admin(a);
   else if (strcmp(line, "vitrin") == 0) cmd_vitrin(a);
   else if (strcmp(line, "tampon") == 0) cmd_tampon(a);
+  else if (strcmp(line, "kuyruk") == 0) cmd_kuyruk(a);
   else if (strcmp(line, "itme") == 0)
   {
     if (strcmp(a, "tam") == 0) board_set_canvas(true);

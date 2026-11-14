@@ -105,7 +105,8 @@ const char *evlog_code_name(uint8_t code)
 {
   static const char *names[] = {"boot", "nfcLost", "nfcBack", "wifiDown", "wifiUp",
                                 "wsDown", "wsUp", "timeSet", "queueFull", "queueWiped",
-                                "rosterError", "enrollTimeout", "lowHeap"};
+                                "rosterError", "enrollTimeout", "lowHeap",
+                                "queueGap", "queueBadSlot", "queueRebuilt"};
   return code < sizeof(names) / sizeof(names[0]) ? names[code] : "unknown";
 }
 

@@ -1,7 +1,8 @@
 # Panel devri: cihaz tarafını Kodbox paneline bağlama
 
 Bu dosya panel projesinde (`C:\Users\MehmetAkif\projeler\kodbox_entegre`) çalışacak yapay zekâya verilir.
-Cihaz yazılımı **0.4.0 (sözleşme v3, yerel öncelikli)** sahte sunucuya karşı ve kartta doğrulandı (2026-11-11).
+Cihaz yazılımı **0.6.0 (sözleşme v3 + eki, yerel öncelikli)** sahte sunucuya karşı ve kartta doğrulandı (v3: 2026-11-11;
+olay günlüğü 2026-11-13; kuyruk güvenliği 2026-11-14).
 Panelin görevi, sahte sunucunun yaptığını gerçek veritabanı ve kullanıcı arayüzüyle yapmak.
 
 Not: eski `kodbox-entegre` (tireli) klasörü kullanılmaz, eski sistemden veri ya da kod alınmaz.
@@ -104,16 +105,30 @@ Sözleşme §2.13, yetenek `events` (v3'e geriye uyumlu ek; `hello.capabilities`
   dönülür. Ack gelmezse cihaz olayları silmez ve bir sonraki bağlantıda yeniden dener. `items` bozuksa `error badMessage`,
   `eventsAck` yok. Yeteneği bildirmeyen cihazdan gelen `events` yok sayılır.
 - **Önerilen uyarılar:** son 24 saatte `nfcLost` >= 1; son 24 saatte `boot` olayı `a` ∈ {2 panic, 3 watchdog, 4 brownout}
-  >= 3; `queueWiped` >= 1.
+  >= 3; **kayıp okutma:** `queueWiped`, `queueBadSlot` ya da `queueRebuilt` (b > 0) >= 1 (puantaj eksik olabilir, belirgin göster).
+  `queueGap` ve `queueRebuilt` (b = 0) yalnız bilgi.
 - **Cihaz ayrıntısı:** olay listesi (yeni → eski): zaman (`at`, yoksa alınış zamanı), kod, `a`/`b` anlamıyla birlikte.
   Kod tablosu §2.13'te. Örnek: sahte sunucuda `GET /admin/api/events?deviceId=...`.
 
-## Karar bekleyen açık noktalar (sözleşme §5)
+## Kuyruk güvenliği (2026-11-14, cihaz 0.6.0)
 
-- Unutulan PIN'in USB sayfasından nasıl sıfırlanacağı.
-- Panel `adminPin` göndermezse cihaz menüyü PIN'siz açıyor. Öneri: cihaz eklerken PIN zorunlu.
-- `firmware` değeri cihaz başına mı, tüm cihazlara tek mi.
-- Büyük kuyruk boşaltma hızı (ölçülmedi).
+- `scanId` sırası ardışık değildir (tanımlama okutmaları 900001'den). Sunucu sıradan anlam çıkarmaz, yalnız
+  `(deviceId, scanId)` tekilliğine bakar (§2.6).
+- Cihaz açılışta kuyruk bozukluğunda kayıtları artık silmez; kurtardığı kayıtları **aynı `scanId`** ile yeniden
+  gönderebilir. Tekrar ayıklama bu yüzden zorunludur (zaten §2.6).
+- Yeni olay kodları `queueGap`, `queueBadSlot`, `queueRebuilt` (§2.13, uyarılar yukarıda).
+
+## Kararlar (2026-11-14, kullanıcı)
+
+- **Yönetim PIN'i:** cihaz eklerken zorunlu; panelde yetkili kullanıcıya **her zaman okunur** gösterilir (şifreli
+  saklanır, loga düz yazılmaz). Cihaza yalnız `adminPin { salt, hash, length }` gider. Unutulan PIN panelden bakılır ya
+  da değiştirilir; USB sayfasında PIN sıfırlama yok (§4).
+- **`firmware`:** `latest` / `min` tüm cihazlar için tek değer; "güncel olmayan cihazlar" listesi `hello.fw` ile.
+
+## Açık nokta
+
+- Büyük kuyruk boşaltma hızı: ~1,4 kayıt/sn ölçüldü (cihaz tarafı, araştırılıyor). Uzun kesintiden sonra yüzlerce kayıt
+  birkaç dakikada gelir; panel bu sırada aynı `scanId`'nin tekrar gelmesine hazır olmalı (§2.6 tekillik).
 
 ## Kurallar
 

@@ -41,7 +41,6 @@ $fonts = @(
   @('sc700_46', 'BarlowSemiCondensed-Bold.ttf', 46, 'subset'),
   @('sc700_54', 'BarlowSemiCondensed-Bold.ttf', 54, 'subset'),
   @('sc700_64', 'BarlowSemiCondensed-Bold.ttf', 64, 'subset'),
-  @('sc700_66', 'BarlowSemiCondensed-Bold.ttf', 66, 'subset'),
   @('sc700_88', 'BarlowSemiCondensed-Bold.ttf', 88, 'subset')
 )
 $names = $fonts | ForEach-Object { $_[0] }

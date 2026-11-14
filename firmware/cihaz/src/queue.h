@@ -43,6 +43,11 @@ struct QueueRecovery
   uint32_t records;
   uint32_t unacked;
   uint32_t tornTails; // torn tails marked dead this run (0 or 1)
+  uint32_t badSlots;
+  bool structural;
+  bool rebuiltOk;
+  uint32_t rebuiltRecovered;
+  uint32_t rebuiltLost;
   uint32_t deadSlots;
   uint32_t sectorsUsed;
   uint32_t sectorsFree;
@@ -65,8 +70,12 @@ QueueRecovery queue_recover();
 // Fills tag/ackMark/crc and writes one slot. Q_OK only after the write succeeded.
 QueueResult queue_append(QueueRecord &rec);
 
-// Copies the oldest unacked record without touching flash state. False when there is none.
+// Copies the oldest valid unacked record, retiring CRC-bad slots. False when there is none.
 bool queue_peek(QueueRecord &out);
+
+typedef void (*QueueVisit)(const QueueRecord &r, void *ctx);
+// Visits every valid (CRC ok) unacked record, oldest first. Read-only. Returns the number visited.
+uint32_t queue_for_each_unacked(QueueVisit fn, void *ctx);
 
 // Acks up to n oldest unacked records, strictly in order. Returns the number acked or -1 on I/O error.
 // maxRecUs (optional) receives the slowest single-record ack in microseconds.
@@ -77,6 +86,13 @@ int queue_ack(uint32_t n, uint32_t *maxRecUs);
 int queue_maintain(uint32_t *eraseUs);
 
 uint32_t queue_unacked();
+uint32_t queue_records();
+uint32_t queue_dead_slots();
 uint32_t queue_sectors_used();
 uint32_t queue_sectors_free();
 uint32_t queue_sectors_need_erase();
+bool queue_last_written(uint32_t &bootId, uint32_t &seq);
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+bool queue_debug_corrupt_newest();
+bool queue_debug_duplicate_sector();
+#endif

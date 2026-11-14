@@ -40,7 +40,7 @@ static QueueHandle_t s_events;    // nfc task -> loop
 static QueueHandle_t s_netEvents; // net task -> loop
 static bool s_queueOk;
 static uint32_t s_bootId;
-static int s_queueWiped;
+static QueueRecovery s_queueRecovery;
 static char s_rstNow[16], s_rstPrev[16];
 static bool s_ready; // setup() got as far as starting the tasks
 static bool s_maint, s_maintFailed;
@@ -96,14 +96,7 @@ static void queue_setup()
   }
 
   QueueRecovery rec = queue_recover();
-  if (rec.corrupt || rec.cursorBad || rec.gap)
-  {
-    // Development device: start clean. A production policy for unsent records is still open.
-    Serial.printf("queue: BOZUK (corrupt=%d cursor=%d gap=%d), siliniyor\n", rec.corrupt, rec.cursorBad, rec.gap);
-    s_queueWiped = (rec.corrupt ? 1 : 0) | (rec.cursorBad ? 2 : 0) | (rec.gap ? 4 : 0);
-    queue_erase_all();
-    rec = queue_recover();
-  }
+  s_queueRecovery = rec;
   // bootId must never go backwards relative to what is already in the queue.
   s_bootId = boots + 1;
   if (rec.hasNewest && s_bootId <= rec.newestBoot) s_bootId = rec.newestBoot + 1;
@@ -213,7 +206,12 @@ void setup()
   time_begin();
   queue_setup();
   evlog_begin(s_bootId);
-  if (s_queueWiped) evlog_add(EV_QUEUE_WIPED, s_queueWiped);
+  if (s_queueRecovery.gap || s_queueRecovery.cursorBad)
+    evlog_add(EV_QUEUE_GAP, (s_queueRecovery.gap ? 1 : 0) | (s_queueRecovery.cursorBad ? 2 : 0));
+  if (s_queueRecovery.badSlots) evlog_add(EV_QUEUE_BAD_SLOT, s_queueRecovery.badSlots);
+  if (s_queueRecovery.structural)
+    evlog_add(EV_QUEUE_REBUILT, s_queueRecovery.rebuiltOk ? s_queueRecovery.rebuiltRecovered : 0,
+              s_queueRecovery.rebuiltOk ? s_queueRecovery.rebuiltLost : -1);
   esp_reset_reason_t reason = esp_reset_reason();
   int resetCode = reason == ESP_RST_POWERON ? 0 : reason == ESP_RST_SW ? 1 :
                   reason == ESP_RST_PANIC ? 2 :
@@ -281,3 +279,7 @@ void loop()
 
   delay(wait > 20 ? 20 : (wait < 2 ? 2 : wait));
 }
+
+#ifdef DEV_ALLOW_PLAINTEXT_LAN
+uint32_t boot_current_id() { return s_bootId; }
+#endif

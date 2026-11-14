@@ -13,6 +13,10 @@ Gerekçeler: `docs/PRD.md` §6 ve §8 (karar kaydı).
 - **Olay günlüğü:** yeni isteğe bağlı yetenek `events` (§2.13). Cihaz arıza ve bağlantı olaylarını kalıcı tutar ve
   `events` mesajıyla yollar, sunucu `eventsAck` ile onaylar. Geriye uyumludur: yeteneği bildirmeyen cihaz ya da
   tanımayan sunucu bir şey değiştirmez; sözleşme sürüm adı v3 kalır.
+- **Kuyruk güvenliği (2026-11-14, cihaz 0.6.0):** `scanId` sırası ardışık olmak zorunda değildir (tanımlama okutmaları
+  ayrı aralıktan, §2.6). Açılışta kuyruk bozukluğunda cihaz kayıtları artık silmez: yeni olay kodları `queueGap`,
+  `queueBadSlot`, `queueRebuilt` (§2.13). Kurtarılan kayıtlar aynı `scanId` ile yeniden gönderilebilir; sunucu
+  zaten `(deviceId, scanId)` ile tekrarı ayıklar. Yönetim PIN'i ve `firmware` kapsamı kararları §4'te.
 
 ## v2 → v3 değişiklikleri (karar 2026-11-11)
 
@@ -216,7 +220,9 @@ Kart tanımlama modunda:
 } }
 ```
 
-- `scanId` cihazda tekildir (`<bootId>-<sıra>`), kuyruğa da bu kimlikle yazılır.
+- `scanId` cihazda tekildir (`<bootId>-<sıra>`), kuyruğa da bu kimlikle yazılır. Sıra **ardışık olmak zorunda değildir**:
+  kuyruk kayıtları 1'den, tanımlama okutmaları (`queued: false`) 900001'den başlayan ayrı sayaçtan gelir. Sunucu sıradan
+  anlam çıkarmaz, yalnız tekilliğe bakar.
 - `scannedAt` her zaman doludur (v3'te saat bilinmeden okutma yok). `queued`: `true` = kuyruktan gelen normal okutma
   (hareket zamanı `scannedAt`), `false` = tanımlama okutması (kuyruğa yazılmaz, canlı).
 - `shownDirection`: cihazın ekranda gösterdiği yön (`in` / `out`); tanımsız/pasif/tanımlama okutmasında `null`.
@@ -427,7 +433,10 @@ Sunucu → cihaz:
 | `wsUp` | `welcome` alındı | kopuk kalınan sn | 0 |
 | `timeSet` | saat ilk kez öğrenildi | 1 ntp, 2 sunucu | 0 |
 | `queueFull` | kuyruk dolu, okutma reddedildi | 0 | 0 |
-| `queueWiped` | açılışta kuyruk bozuk bulunup silindi | bit0 corrupt, bit1 cursor, bit2 gap | 0 |
+| `queueWiped` | kuyruk silindi (0.6.0'dan itibaren yalnız "Cihazı sıfırla"; eski sürümlerde açılışta bozukluk) | bit0 corrupt, bit1 cursor, bit2 gap | 0 |
+| `queueGap` | açılışta kuyruk sırasında boşluk / düzensizlik; kayıtlar korunur | bit0 gap, bit1 cursor | 0 |
+| `queueBadSlot` | bozuk (CRC tutmayan) kayıt atlandı, gönderilmedi | atlanan kayıt sayısı | 0 |
+| `queueRebuilt` | açılışta kuyruk yapısı bozuktu, kayıtlar kurtarılıp yeniden yazıldı | kurtarılan kayıt | kaybedilen kayıt |
 | `rosterError` | personel listesi hatası | 0 | 0 |
 | `enrollTimeout` | tanımlama okutmasına 5 sn cevap gelmedi | 0 | 0 |
 | `lowHeap` | boş bellek 40 KB altına indi (açılış başına bir kez) | boş bayt | 0 |
@@ -513,19 +522,23 @@ Cihaz kaydeder, bağlantıyı kesmez.
 - Cihazın çevrimiçi durumu, son görülme zamanı, son `report` panelde görünür.
 - **Olay günlüğü (§2.13):** `events` yeteneğini bildiren cihazdan gelen olaylar `(deviceId, boot, id)` ile tekilleştirilerek
   saklanır (cihaz başına son 500), her `events` mesajına (yinelenen olaylar dahil) `eventsAck {upTo}` dönülür; ack
-  gelmezse cihaz yeniden gönderir. Bilinmeyen `code` reddedilmez.
+  gelmezse cihaz yeniden gönderir. Bilinmeyen `code` reddedilmez. `queueBadSlot`, `queueRebuilt` (b > 0) ve `queueWiped`
+  kayıp okutma demektir: panelde cihaz uyarısı olarak gösterilmeli.
+- **Yönetim PIN'i (karar 2026-11-14):** PIN cihaz eklerken zorunludur (panel 4-6 hane üretebilir ya da yönetici girer) ve
+  panelde yetkili kullanıcıya **her zaman okunur biçimde gösterilir** (panelde şifreli saklanır, düz metin loga yazılmaz).
+  Cihaza yalnız `adminPin { salt, hash, length }` gider (§2.5). Unutulan PIN panelden bakılır ya da değiştirilir; USB
+  sayfasında PIN sıfırlama yoktur. Cihaz davranışı değişmez: `adminPin` gelmemişse menü PIN'siz açılır (cihaz hiç kilitlenmez);
+  panel bunu PIN zorunluluğuyla önler.
+- **`firmware` kapsamı (karar 2026-11-14):** `latest` / `min` panelde **tüm cihazlar için tek değer** tutulur; panel
+  "güncel olmayan cihazlar" listesini `hello.fw` ile karşılaştırarak gösterir.
 
 ## 5. Açık noktalar
 
 v0'daki iki madde kapandı (WebSocket kütüphanesi seçildi ve yamalandı, PRD §6.5; `otaUpdate` kaldırıldı). v1'de gerçekten açık kalanlar,
 hepsi **panel tarafı** ya da cihaz kararı bekleyen ayrıntıdır:
 
-- **USB güncelleme sayfası** (panel): Web Serial ile yükleme akışı ve **yönetim PIN'i sıfırlama** adımı (unutulan PIN
-  yalnız buradan sıfırlanır). Sıfırlamanın cihazda nasıl uygulanacağı (NVS'teki PIN verisinin silinmesi mi, panelden yeni
-  `adminPin` mi) bu sayfa yazılırken belirlenir.
-- **Cihaz eklerken PIN:** PRD önerisi PIN'in cihaz eklerken zorunlu olması. Sözleşmede `adminPin` her zaman gönderilen alan
-  sayılır; `adminPin` yoksa cihazın yönetim menüsünü açıp açmayacağı kararlaştırılmadı.
-- **`firmware` kapsamı:** `latest` / `min` panelde cihaz başına mı, tüm cihazlar için tek mi tutulur (sözleşme yalnız
-  cihaza giden değeri tanımlar); "güncel olmayan cihazlar" listesi panel arayüzüdür.
-- **Kuyruk boşaltma hızı:** tek tek gönderim büyük kuyruklarda (yüzlerce kayıt) ölçülmedi; gerekirse v1.x'te sınırlı paralellik
-  eklenir (kırıcı değil).
+PIN sıfırlama, cihaz eklerken PIN ve `firmware` kapsamı 2026-11-14'te kapandı (§4).
+
+- **USB güncelleme sayfası** (panel): Web Serial ile yükleme akışı (`firmware/tests/web-yukleme` örnek).
+- **Kuyruk boşaltma hızı:** ölçüldü (2026-11-14, sahte sunucu): ~1,4 kayıt/sn, sebep cihaz tarafında araştırılıyor (BULGULAR
+  B52). Sunucu tarafında değişiklik gerekmez; gerekirse sonradan sınırlı paralellik eklenir (kırıcı değil).

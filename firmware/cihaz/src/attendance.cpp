@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <string.h>
 #include "timekeeper.h"
+#include "queue.h"
 
 namespace
 {
@@ -158,6 +159,7 @@ void att_clear()
 AttView att_decide(const RosterPerson &p, uint32_t nowUnix)
 {
   AttView v = {false, true, false};
+  ensure_day(nowUnix);
   const Entry *e = find(p.id);
   uint16_t count = e ? e->count : 0;
   if (e && e->lastAt != 0 && nowUnix >= e->lastAt && nowUnix - e->lastAt < DUP_SEC)
@@ -197,32 +199,93 @@ void att_note_other_scan(uint32_t nowUnix)
   persist();
 }
 
-void att_on_scan_result(const char *staffId, uint32_t recordUnix, const cJSON *today)
+void att_on_scan_result(const char *uidHex, uint8_t flags, uint32_t recordUnix, const char *staffId, const cJSON *today)
 {
-  if (!staffId || !staffId[0]) return;
+  bool changed = false;
   char rd[12];
   bool fromToday = date_of(recordUnix, rd) && strcmp(rd, g.date) == 0;
-  Entry *e = find(staffId);
-  bool changed = false;
-  if (!e)
+  if ((flags & ATT_DIR_MASK) && fromToday && uidHex && uidHex[0])
   {
-    if (!cJSON_IsObject(today)) return;
-    e = get_or_create(staffId);
-    if (!e) return;
-    changed = true;
+    const RosterPerson *rp = roster_by_uid(uidHex);
+    Entry *re = rp ? find(rp->id) : nullptr;
+    if (re && re->pending > 0)
+    {
+      re->pending--;
+      changed = true;
+    }
   }
-  if (fromToday && e->pending > 0)
+  if (staffId && staffId[0])
   {
-    e->pending--;
-    changed = true;
+    Entry *e = find(staffId);
+    if (!e && cJSON_IsObject(today))
+    {
+      e = get_or_create(staffId);
+      if (e) changed = true;
+    }
+    if (e && e->pending == 0 && apply_today(*e, today)) changed = true;
   }
-  if (e->pending == 0 && apply_today(*e, today)) changed = true;
   if (changed) persist();
+}
+
+namespace
+{
+struct RebuildCtx
+{
+  uint16_t counted;
+  uint16_t seen;
+};
+
+void rebuild_visit(const QueueRecord &r, void *ctx)
+{
+  RebuildCtx *c = (RebuildCtx *)ctx;
+  if (!(r.flags & ATT_DIR_MASK) || !r.unixTime) return;
+  char rd[12];
+  if (!date_of(r.unixTime, rd) || strcmp(rd, g.date) != 0) return;
+  c->seen++;
+  char uid[2 * QUEUE_UID_MAX + 1];
+  uint8_t n = r.uidLen < QUEUE_UID_MAX ? r.uidLen : QUEUE_UID_MAX;
+  for (uint8_t i = 0; i < n; i++) snprintf(uid + i * 2, 3, "%02X", r.uid[i]);
+  uid[n * 2] = 0;
+  const RosterPerson *p = roster_by_uid(uid);
+  if (!p) return;
+  Entry *e = get_or_create(p->id);
+  if (!e) return;
+  if (e->pending < 65535) e->pending++;
+  c->counted++;
+}
+} // namespace
+
+void att_rebuild_pending(uint32_t nowUnix)
+{
+  ensure_day(nowUnix);
+  if (!g.date[0]) return;
+  uint16_t before[ROSTER_MAX];
+  for (uint16_t i = 0; i < g.n; i++)
+  {
+    before[i] = g.e[i].pending;
+    g.e[i].pending = 0;
+  }
+  uint16_t oldN = g.n;
+  RebuildCtx c = {0, 0};
+  queue_for_each_unacked(rebuild_visit, &c);
+  bool changed = g.n != oldN;
+  for (uint16_t i = 0; i < oldN && !changed; i++)
+    if (before[i] != g.e[i].pending) changed = true;
+  if (changed) persist();
+  Serial.printf("[att] bekleyen sayim kuyruktan kuruldu: kayit=%u sayilan=%u degisti=%s\n", c.seen, c.counted,
+                changed ? "evet" : "hayir");
 }
 
 bool att_on_checkin(const char *staffId, bool in, uint32_t atUnix, const cJSON *today)
 {
   if (!staffId || !staffId[0]) return false;
+  ensure_day(time_unix());
+  char ad[12];
+  if (atUnix && g.date[0] && date_of(atUnix, ad) && strcmp(ad, g.date) < 0)
+  {
+    Serial.println("[att] dunun tarihli checkin, sayima dokunulmadi");
+    return false;
+  }
   ensure_day(atUnix ? atUnix : time_unix());
   Entry *e = get_or_create(staffId);
   if (!e) return false;

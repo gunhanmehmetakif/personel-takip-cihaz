@@ -458,6 +458,17 @@ describe('Kart okutma (§2.6)', { skip: NO_ADMIN }, () => {
     assert.equal((await movementsOf(staff.id)).length, 1);
   });
 
+  it('scanId sırası ardışık olmak zorunda değil: boşluklu ve küçülen sıra da kaydedilir', async () => {
+    const { dev } = await bringUp();
+    const staff = await addStaff('Ahmet Yılmaz', '04A1B2C3D4E5F6');
+    const r1 = await scan(dev, { uid: '04A1B2C3D4E5F6', scanId: '412-000020' });
+    if (clock) advance(61_000);
+    const r2 = await scan(dev, { uid: '04A1B2C3D4E5F6', scanId: '412-000007', scannedAt: ist(nowMs() + 61_000) });
+    assert.equal(r1.status, 'recorded');
+    assert.equal(r2.status, 'recorded');
+    assert.deepEqual((await movementsOf(staff.id)).map((x) => x.direction), ['in', 'out']);
+  });
+
   it('tanımsız kart: unknownCard', async () => {
     const { dev } = await bringUp();
     const r = await scan(dev, { uid: '04FFEEDDCCBBAA' });
@@ -1557,6 +1568,18 @@ describe('Olay günlüğü: events (§2.13)', { skip: NO_ADMIN }, () => {
     assert.deepEqual(list.map((e) => e.id), [117, 118, 116]);
     assert.equal(list.find((e) => e.id === 118).code, 'nfcLost');
     assert.equal(list.find((e) => e.id === 118).a, 2);
+  });
+
+  it('kuyruk güvenliği kodları (queueGap, queueBadSlot, queueRebuilt) saklanır', async () => {
+    const { creds, dev } = await bringUpEvents();
+    dev.send('events', { items: [evt(201, { code: 'queueGap', a: 1 }), evt(202, { code: 'queueBadSlot', a: 1 }), evt(203, { code: 'queueRebuilt', a: 40, b: 2 })] });
+    assert.deepEqual(await dev.next('eventsAck'), { upTo: 203 });
+    const list = await stored(creds.deviceId);
+    const r = list.find((e) => e.id === 203);
+    assert.equal(r.code, 'queueRebuilt');
+    assert.equal(r.a, 40);
+    assert.equal(r.b, 2);
+    assert.ok(list.some((e) => e.code === 'queueGap') && list.some((e) => e.code === 'queueBadSlot'));
   });
 
   it('aynı (boot, id) bir kez saklanır ama yine eventsAck döner; farklı boot ayrı olaydır', async () => {

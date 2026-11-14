@@ -39,6 +39,5 @@ LV_FONT_DECLARE(lv_font_sc700_40)
 LV_FONT_DECLARE(lv_font_sc700_46)
 LV_FONT_DECLARE(lv_font_sc700_54)
 LV_FONT_DECLARE(lv_font_sc700_64)
-LV_FONT_DECLARE(lv_font_sc700_66)
 LV_FONT_DECLARE(lv_font_sc700_88)
 

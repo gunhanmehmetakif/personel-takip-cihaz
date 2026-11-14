@@ -94,7 +94,7 @@ Gerekçe ve kurallar: PRD §6.4 ve §8 (2026-11-11), sözleşme v3 (§2.6, §2.9
 Kullanıcı testi (tek seferde): normal okutma (ad anında), 60 sn tekrar, WiFi kesip okutma + geri açma, fiş çekip
 takma (sayım korunur, saat gelmeden kart alınmaz), panelde ad değiştirme, tanımsız kart, QR girişi.
 
-## Kuyruk güvenliği (plan 2026-11-13, kullanıcı: "planı çıkar, sonra yapacağız") — onay bekliyor
+## Kuyruk güvenliği (plan 2026-11-13; onay 2026-11-14, kullanıcı: "onaylıyorum") — sürüm 0.6.0, uygulamada
 
 **Neden:** ürün mağazaya satılacak. İnternet kesintisinde biriken okutmalar maaş/puantaj verisidir; bugünkü kod bazı
 durumlarda bunları **sessizce siler**. Kimse fark etmez (ekranda/panelde iz yok). Hedef: gönderilmemiş kayıt hiçbir

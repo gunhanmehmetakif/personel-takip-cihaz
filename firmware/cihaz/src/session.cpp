@@ -71,7 +71,8 @@ struct EnrollScan
   char id[24];
 };
 static EnrollScan s_enrScan;
-static uint32_t s_seq; // scan sequence of this boot (queue records and enrollment scans)
+static uint32_t s_seq; // queue record sequence of this boot (only records written to the queue)
+static uint32_t s_enrollSeq = 900000; // enrollment scans use their own range; never touches the queue sequence
 
 struct Enroll
 {
@@ -574,7 +575,7 @@ static bool queue_card(const NfcCard &card, uint32_t now, uint8_t flags, QueueRe
 static void enroll_scan(const NfcCard &card, uint32_t now)
 {
   if (!link_ready() || s_enrScan.active) return;
-  uint32_t seq = ++s_seq;
+  uint32_t seq = ++s_enrollSeq;
   scan_id(s_enrScan.id, sizeof(s_enrScan.id), s_bootId, seq);
   s_enrScan.active = true;
   s_enrScan.sentMs = millis();
@@ -744,7 +745,7 @@ static void on_scan_result(const cJSON *d)
   const RosterPerson *known = roster_by_uid(uid);
   const char *staffId = jstr(d, "staffId");
   if (!staffId && known && known->active) staffId = known->id;
-  att_on_scan_result(staffId, head.unixTime, cJSON_GetObjectItemCaseSensitive(d, "today"));
+  att_on_scan_result(uid, head.flags, head.unixTime, staffId, cJSON_GetObjectItemCaseSensitive(d, "today"));
 
   bool moved = strcmp(status, "recorded") == 0 || strcmp(status, "duplicate") == 0;
   if (moved && !known) request_roster_sync();
@@ -1188,6 +1189,12 @@ void session_tick()
   {
     lastSecond = now;
     att_tick(time_unix());
+    static bool pendingRebuilt;
+    if (!pendingRebuilt && s_queueOk && time_synced() && time_unix() && roster_ready())
+    {
+      pendingRebuilt = true;
+      att_rebuild_pending(time_unix());
+    }
     NetStatus ns = net_status();
     if (!s_wifiKnown)
     {
