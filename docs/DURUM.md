@@ -19,10 +19,8 @@ Ekran tasarımları: https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
 
 ## Sıradaki adımlar
 
-1. **Kullanıcı denemesi (~10 dk):** normal okutma + WiFi kesikken okutma + fiş çek/tak → kayıtlar sahte sunucuya bir
-   kez gelmeli; tarayıcıdan 0.6.0 yükleme (`firmware/tests/web-yukleme`, `node serve.mjs`, localhost:8090; "Cihazı sil"
-   kutusu boş) → eşleşme korunmalı.
-2. Commit (onayla) → sunucuya (panel projesi) geçiş, `PANEL-DEVIR.md` ile.
+1. Commit + GitHub tamam (2026-11-14): gizli depo `gunhanmehmetakif/personel-takip-cihaz`, release `v0.6.0`. Yeni sürüm = `pio run -e release` + `gh release create vX.Y.Z` (3 dosya, "Neler değişti", SHA-256), onayla.
+2. Panel tarafı (panel projesi): PT2e olay günlüğü + PIN → PT2c yerel gerçek kart (0.6.0 kuyruk denemesi burada) → PT4 GitHub'dan USB güncelleme.
 3. 24 saat dayanıklılık (Adım 6, sunucu işini bekletmez): sahte sunucuya bağlı gece prizde; gün içinde 3-4 fiş
    çek/tak, bir kez modem kapat/aç; kuyruk dolu testi (`kuyruk ekle` ile); bellek ve olay günlüğü izlenir.
 4. B52 kuyruk boşaltma yavaşlığı (~1,4 kayıt/sn, cihaz alış tarafı): araştırılacak (veri kaybı yok).
