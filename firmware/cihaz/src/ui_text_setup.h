@@ -34,6 +34,10 @@
   X(T_SETUP_CONNECTING, b600_24, "Ağa bağlanılıyor…") \
   X(T_SETUP_CANCEL, b600_16, "İptal") \
   X(T_SETUP_WIFI_FAIL_TITLE, b600_24, "Ağa bağlanılamadı") \
+  X(T_SETUP_WIFI_FAIL_AUTH_TITLE, b600_24, "Şifre kabul edilmedi") \
+  X(T_SETUP_WIFI_FAIL_AUTH_HINT, b400_15, "Şifreyi kontrol edip yeniden girin.") \
+  X(T_SETUP_WIFI_FAIL_NOT_FOUND_TITLE, b600_24, "Ağ bulunamadı") \
+  X(T_SETUP_WIFI_FAIL_NOT_FOUND_HINT, b400_15, "Ağ kapalı ya da cihaza çok uzak olabilir.") \
   X(T_SETUP_WIFI_FAIL_HINT, b400_15, "Şifre yanlış olabilir ya da cihaz ağdan çok uzakta.") \
   X(T_SETUP_WIFI_FAIL_HINT_OPEN, b400_15, "Ağ yanıt vermedi ya da cihaz ağdan çok uzakta.") \
   X(T_SETUP_OTHER_NET, b600_16, "Başka ağ seç") \

@@ -76,7 +76,8 @@ static uint32_t s_scanAt;
 static char s_ssid[33]; // network picked in the list
 static bool s_secure;
 static char s_pass[65]; // password being tried; wiped as soon as it is saved or abandoned
-static bool s_wifiTried; // net_wifi_try() ran and nothing was saved: the saved network must be restored
+static uint16_t s_wifiTryId;
+static WifiReason s_wifiFailReason = WR_OTHER;
 
 static char s_code[CODE_LEN + 1];
 static int s_codeLen;
@@ -293,6 +294,13 @@ static void go(Page p)
 }
 
 static void wipe_pass() { memset(s_pass, 0, sizeof(s_pass)); }
+
+static void cancel_wifi_try()
+{
+  if (!s_wifiTryId) return;
+  s_wifiTryId = 0;
+  net_wifi_try_cancel();
+}
 
 // ---- keyboards --------------------------------------------------------------------------------
 
@@ -725,9 +733,11 @@ static void build_wifi_list(lv_obj_t *root)
 
 static void connect_to_selected()
 {
-  s_wifiTried = true;
-  if (!net_wifi_try(s_ssid, s_pass)) // command queue full: report as a failed attempt
+  cancel_wifi_try();
+  s_wifiTryId = net_wifi_try(s_ssid, s_pass);
+  if (!s_wifiTryId)
   {
+    s_wifiFailReason = WR_OTHER;
     go(P_WIFI_FAIL);
     return;
   }
@@ -805,11 +815,7 @@ static void build_wifi_pass(lv_obj_t *root)
 
 static void on_connecting_cancel(lv_event_t *)
 {
-  if (s_wifiTried)
-  {
-    s_wifiTried = false;
-    net_wifi(g_set.ssid, g_set.pass); // back to the saved network (also stops the attempt)
-  }
+  cancel_wifi_try();
   wipe_pass();
   go(P_WIFI_LIST);
 }
@@ -850,12 +856,14 @@ static void build_wifi_connecting(lv_obj_t *root)
 
 static void on_fail_other(lv_event_t *)
 {
+  cancel_wifi_try();
   wipe_pass();
   go(P_WIFI_LIST);
 }
 
 static void on_fail_retry(lv_event_t *)
 {
+  cancel_wifi_try();
   if (s_secure)
   {
     wipe_pass();
@@ -887,9 +895,14 @@ static void build_wifi_fail(lv_obj_t *root)
   lv_obj_set_style_pad_row(col, 6, 0);
   char shown[40];
   sanitize(s_ssid, shown, sizeof(shown), &lv_font_b600_17);
-  label(col, &lv_font_b600_24, pal::TEXT, T_SETUP_WIFI_FAIL_TITLE);
+  const char *title = s_wifiFailReason == WR_AUTH ? T_SETUP_WIFI_FAIL_AUTH_TITLE :
+                      (s_wifiFailReason == WR_NOT_FOUND ? T_SETUP_WIFI_FAIL_NOT_FOUND_TITLE : T_SETUP_WIFI_FAIL_TITLE);
+  const char *hint = s_wifiFailReason == WR_AUTH ? T_SETUP_WIFI_FAIL_AUTH_HINT :
+                     (s_wifiFailReason == WR_NOT_FOUND ? T_SETUP_WIFI_FAIL_NOT_FOUND_HINT :
+                      (s_secure ? T_SETUP_WIFI_FAIL_HINT : T_SETUP_WIFI_FAIL_HINT_OPEN));
+  label(col, &lv_font_b600_24, pal::TEXT, title);
   line(col, &lv_font_b600_17, pal::ERROR_TEXT, shown, 330);
-  para(col, &lv_font_b400_15, pal::TEXT_MUTED, s_secure ? T_SETUP_WIFI_FAIL_HINT : T_SETUP_WIFI_FAIL_HINT_OPEN, 330);
+  para(col, &lv_font_b400_15, pal::TEXT_MUTED, hint, 330);
 
   lv_obj_t *row = plain(page);
   lv_obj_set_size(row, LV_PCT(100), 44);
@@ -1196,7 +1209,7 @@ void setup_open(SetupPage page)
   s_pairBusy = false;
   s_linkOkAt = 0;
   wipe_pass();
-  s_wifiTried = false;
+  cancel_wifi_try();
   if (screens_is_open(SCR_SETUP))
   {
     go(p);
@@ -1209,11 +1222,7 @@ void setup_open(SetupPage page)
 
 void setup_close()
 {
-  if (s_wifiTried)
-  {
-    s_wifiTried = false;
-    net_wifi(g_set.ssid, g_set.pass); // an attempt was made and nothing saved: back to the saved network
-  }
+  cancel_wifi_try();
   wipe_pass();
   s_goPending = false;
   s_pairBusy = false;
@@ -1263,18 +1272,20 @@ void setup_on_scan(int count)
   if (setup_active() && s_page == P_WIFI_LIST) render_list();
 }
 
-void setup_on_wifi_try(bool connected)
+void setup_on_wifi_try(WifiReason reason, uint16_t id)
 {
-  if (!setup_active() || s_page != P_WIFI_CONNECTING) return;
-  if (!connected)
+  if (!setup_active() || s_page != P_WIFI_CONNECTING || !s_wifiTryId || id != s_wifiTryId) return;
+  if (reason != WR_NONE)
   {
+    s_wifiFailReason = reason;
     go(P_WIFI_FAIL);
     return;
   }
   snprintf(g_set.ssid, sizeof(g_set.ssid), "%s", s_ssid);
   snprintf(g_set.pass, sizeof(g_set.pass), "%s", s_pass);
   settings_save_wifi();
-  s_wifiTried = false;
+  s_wifiTryId = 0;
+  net_wifi(g_set.ssid, g_set.pass);
   wipe_pass();
   Serial.println("ayar: WiFi agi kaydedildi");
   if (s_closable) setup_close();

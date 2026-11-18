@@ -162,10 +162,12 @@ static lv_obj_t *s_holdArc;
 static char c_wifi[16], c_server[24], c_pending[32], c_clock[8], c_date[40], c_name[56], c_notice[64], c_sub[48];
 static char c_qrCaption[32], c_qrTitle[32];
 static int s_lastLevel = -1;
+static WifiReason s_wifiReason = WR_NONE;
 static int s_lastServer = -1;
 static bool s_online = true;
 static QrState s_qrState = QR_LIVE;
 static NoticeLevel s_noticeLevel = NOTICE_IDLE;
+static const char *s_noticeSub; // optional second line under the notice (a T_ constant), replaces the idle hint
 static char s_devName[56];
 
 // ---- overlays ----------------------------------------------------------------------
@@ -285,8 +287,8 @@ static void layoutIdle()
   const lv_font_t *sf = &lv_font_b400_15;
   const int colX = 208, colW = 256, indent = 46, clockH = 85; // 92 px * 0.92 line height of the design
 
-  bool subOn = s_noticeLevel == NOTICE_IDLE;
-  const char *sub = s_online ? T_IDLE_SUB_ONLINE : T_IDLE_SUB_OFFLINE;
+  bool subOn = s_noticeLevel == NOTICE_IDLE || s_noticeSub;
+  const char *sub = s_noticeSub ? s_noticeSub : (s_online ? T_IDLE_SUB_ONLINE : T_IDLE_SUB_OFFLINE);
   int w = textWidth("00:00", cf);
   int nw = indent + textWidth(c_notice, nf);
   if (nw > w) w = nw;
@@ -1351,7 +1353,10 @@ static void applyQrState(bool wifiDown)
   const char *title = nullptr;
   if (s_qrState == QR_UNPAIRED) title = T_QR_OVERLAY_UNPAIRED;
   else if (s_qrState == QR_DISABLED) title = T_QR_OVERLAY_DISABLED;
-  else if (!s_online) title = wifiDown ? T_QR_OVERLAY_NO_WIFI : T_QR_OVERLAY_NO_SERVER;
+  else if (!s_online)
+    title = !wifiDown ? T_QR_OVERLAY_NO_SERVER :
+            (s_wifiReason == WR_NOT_FOUND ? T_QR_OVERLAY_WIFI_NOT_FOUND :
+             (s_wifiReason == WR_AUTH ? T_QR_OVERLAY_WIFI_AUTH : T_QR_OVERLAY_NO_WIFI));
   else if (s_qrState == QR_NO_TIME) title = T_QR_OVERLAY_NO_TIME;
   bool covered = title != nullptr;
   show(s_qrOverlay, covered);
@@ -1367,12 +1372,14 @@ void ui_set_qr_state(QrState s)
   applyQrState(s_lastLevel <= 0);
 }
 
-void ui_set_status(int level, bool serverUp, uint32_t pending)
+void ui_set_status(int level, bool serverUp, uint32_t pending, WifiReason wifiReason)
 {
   if (level < 0) level = 0;
   if (level > 3) level = 3;
   bool changed = false;
-  if (level != s_lastLevel || (int)serverUp != s_lastServer)
+  bool reasonChanged = wifiReason != s_wifiReason;
+  s_wifiReason = wifiReason;
+  if (level != s_lastLevel || (int)serverUp != s_lastServer || reasonChanged)
   {
     if (level != s_lastLevel)
     {
@@ -1429,7 +1436,7 @@ void ui_set_device_name(const char *name)
   if (s_idName) lv_label_set_text(s_idName, s_devName);
 }
 
-void ui_set_notice(NoticeLevel level, const char *text)
+void ui_set_notice(NoticeLevel level, const char *text, const char *sub)
 {
   uint32_t fg = pal::TEXT, ic = pal::ACCENT;
   switch (level)
@@ -1438,8 +1445,9 @@ void ui_set_notice(NoticeLevel level, const char *text)
   case NOTICE_ERROR: fg = ic = pal::ERROR_TEXT; break;
   default: break;
   }
-  bool levelChanged = level != s_noticeLevel;
+  bool levelChanged = level != s_noticeLevel || sub != s_noticeSub;
   s_noticeLevel = level;
+  s_noticeSub = sub;
   lv_obj_set_style_text_color(s_notice, lv_color_hex(fg), 0);
   lv_obj_set_style_image_recolor(s_noticeIcon, lv_color_hex(ic), 0);
   bool textChanged = strncmp(c_notice, text, sizeof(c_notice)) != 0;

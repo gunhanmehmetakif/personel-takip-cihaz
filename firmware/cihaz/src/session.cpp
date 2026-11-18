@@ -1099,7 +1099,7 @@ void session_on_net(NetEvent &ev)
     setup_on_scan(ev.v);
     break;
   case NE_WIFI_TRY:
-    setup_on_wifi_try(ev.v == 1);
+    setup_on_wifi_try((WifiReason)ev.v, (uint16_t)ev.aux);
     break;
   }
   free(ev.text);
@@ -1134,7 +1134,7 @@ static void update_screen()
 
   NetStatus ns = net_status();
   int level = ns.wifiUp ? (ui_wifi_level(ns.rssi) ? ui_wifi_level(ns.rssi) : 1) : 0;
-  ui_set_status(level, s_wsUp && s_welcomed, s_queueOk ? queue_unacked() : 0);
+  ui_set_status(level, s_wsUp && s_welcomed, s_queueOk ? queue_unacked() : 0, ns.wifiReason);
 
   struct tm tm;
   bool known = time_local(time_unix(), tm);
@@ -1143,6 +1143,10 @@ static void update_screen()
 
   if (s_revoked) ui_set_notice(NOTICE_ERROR, T_NOTICE_REVOKED);
   else if (!g_set.ssid[0]) ui_set_notice(NOTICE_WARN, T_NOTICE_NO_WIFI);
+  else if (!ns.wifiUp && ns.wifiDownMs && now - ns.wifiDownMs >= 30000 && ns.wifiReason == WR_NOT_FOUND)
+    ui_set_notice(NOTICE_WARN, T_NOTICE_WIFI_NOT_FOUND, T_NOTICE_WIFI_CHANGE);
+  else if (!ns.wifiUp && ns.wifiDownMs && now - ns.wifiDownMs >= 30000 && ns.wifiReason == WR_AUTH)
+    ui_set_notice(NOTICE_ERROR, T_NOTICE_WIFI_AUTH, T_NOTICE_WIFI_CHANGE);
   else if (!g_set.paired) ui_set_notice(NOTICE_WARN, s_pairing ? T_NOTICE_PAIRING : T_NOTICE_UNPAIRED);
   else if (s_nfcKnown && !s_nfcOk) ui_set_notice(NOTICE_ERROR, T_NOTICE_NFC);
   else if (!time_synced()) ui_set_notice(NOTICE_WARN, T_NOTICE_TIME);

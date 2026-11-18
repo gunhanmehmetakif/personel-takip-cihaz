@@ -51,6 +51,19 @@ static void setStatus(bool wifiUp, int rssi, const char *ip, bool wsUp)
   portEXIT_CRITICAL(&s_mux);
 }
 
+static void setWifiStatus(bool up, WifiReason reason, uint8_t code, uint32_t downMs)
+{
+  int rssi = up ? WiFi.RSSI() : 0;
+  portENTER_CRITICAL(&s_mux);
+  s_status.wifiUp = up;
+  s_status.rssi = rssi;
+  if (!up) s_status.ip[0] = 0;
+  s_status.wifiReason = reason;
+  s_status.wifiCode = code;
+  s_status.wifiDownMs = up ? 0 : downMs;
+  portEXIT_CRITICAL(&s_mux);
+}
+
 static uint32_t s_wsConnects; // WStype_CONNECTED count of the main session since boot (under s_mux)
 
 static void setWsUp(bool up)
@@ -92,6 +105,7 @@ enum NetCmdType : uint8_t
   NC_PAIR,
   NC_WSTEST,
   NC_WIFI_TRY,
+  NC_WIFI_TRY_CANCEL,
   NC_SCAN
 };
 
@@ -99,13 +113,14 @@ struct NetCmd
 {
   NetCmdType type;
   char *a, *b, *c, *d;
+  uint16_t id;
 };
 
 static bool enqueue(NetCmdType t, const char *a = nullptr, const char *b = nullptr, const char *c = nullptr,
-                    const char *d = nullptr)
+                    const char *d = nullptr, uint16_t id = 0)
 {
   if (!s_cmds) return false;
-  NetCmd cmd = {t, a ? strdup(a) : nullptr, b ? strdup(b) : nullptr, c ? strdup(c) : nullptr, d ? strdup(d) : nullptr};
+  NetCmd cmd = {t, a ? strdup(a) : nullptr, b ? strdup(b) : nullptr, c ? strdup(c) : nullptr, d ? strdup(d) : nullptr, id};
   if (xQueueSend(s_cmds, &cmd, 0) == pdTRUE) return true;
   free(cmd.a);
   free(cmd.b);
@@ -115,7 +130,17 @@ static bool enqueue(NetCmdType t, const char *a = nullptr, const char *b = nullp
 }
 
 bool net_wifi(const char *ssid, const char *pass) { return enqueue(NC_WIFI, ssid, pass ? pass : ""); }
-bool net_wifi_try(const char *ssid, const char *pass) { return enqueue(NC_WIFI_TRY, ssid, pass ? pass : ""); }
+static portMUX_TYPE s_tryIdMux = portMUX_INITIALIZER_UNLOCKED;
+static uint16_t s_nextTryId;
+uint16_t net_wifi_try(const char *ssid, const char *pass)
+{
+  portENTER_CRITICAL(&s_tryIdMux);
+  if (++s_nextTryId == 0) ++s_nextTryId;
+  uint16_t id = s_nextTryId;
+  portEXIT_CRITICAL(&s_tryIdMux);
+  return enqueue(NC_WIFI_TRY, ssid, pass ? pass : "", nullptr, nullptr, id) ? id : 0;
+}
+bool net_wifi_try_cancel() { return enqueue(NC_WIFI_TRY_CANCEL); }
 bool net_scan_start() { return enqueue(NC_SCAN); }
 bool net_ws_start(const char *url, const char *token) { return enqueue(NC_WS_START, url, token); }
 bool net_ws_stop() { return enqueue(NC_WS_STOP); }
@@ -480,62 +505,171 @@ static void doWsTest(const char *urlStr)
 
 // ---- WiFi / SNTP -----------------------------------------------------------------
 static bool s_sntpStarted;
+enum WifiState : uint8_t { W_OFF, W_CONNECTING, W_UP, W_WAIT, W_SCAN, W_TRY, W_TRY_UP };
+static const char *const WIFI_STATES[] = {"OFF", "CONNECTING", "UP", "WAIT", "SCAN", "TRY", "TRY_UP"};
+static const char *const WIFI_REASONS[] = {"NONE", "NOT_FOUND", "AUTH", "LOST", "OTHER"};
+static const uint8_t WIFI_BACKOFF_S[] = {0, 5, 10, 20, 30};
+#define TRY_IGNORE_MS 1500
+#define WIFI_TIMEOUT_MS 20000
+#define SCAN_RETRY_MS 300
+#define SCAN_RETRY_LIMIT_MS 2000
+#define SCAN_SETTLE_MS 100
 
-// net_wifi_try(): an attempt that is reported once (NE_WIFI_TRY).
 static struct
 {
-  bool active;
-  uint32_t start;
-} s_try;
-static volatile bool s_discSeen;   // a STA disconnect event arrived (any reason)
-static volatile uint32_t s_discMs; // millis() of the last one
+  WifiState state;
+  WifiState scanReturn;
+  char ssid[33], pass[65];
+  char trySsid[33], tryPass[65];
+  uint16_t tryId;
+  uint32_t bootMs, downSince, started, next, upSince, scanRequest, scanAttempt;
+  uint8_t failures;
+  bool connectedSaved;
+  bool connectedTry;
+  bool scanPending;
+} W;
 
-#define TRY_IGNORE_MS 1500  // a disconnect event this soon after begin() belongs to the previous link
-#define TRY_TIMEOUT_MS 20000
-
-static void onWifiEvent(arduino_event_id_t id, arduino_event_info_t)
+static volatile bool s_discSeen;
+static volatile uint8_t s_discCode;
+static volatile uint32_t s_discMs;
+static volatile uint32_t s_expectedUntil;
+static void onWifiEvent(arduino_event_id_t id, arduino_event_info_t info)
 {
+  portENTER_CRITICAL(&s_mux);
   if (id == ARDUINO_EVENT_WIFI_STA_GOT_IP) s_gotIpFlag = true;
   else if (id == ARDUINO_EVENT_WIFI_STA_DISCONNECTED)
   {
     s_wifiLostFlag = true;
+    s_discCode = info.wifi_sta_disconnected.reason;
     s_discMs = millis();
     s_discSeen = true;
   }
+  portEXIT_CRITICAL(&s_mux);
 }
 
-static void tryService()
+static WifiReason wifiReason(uint8_t code, bool wasUp)
 {
-  if (!s_try.active) return;
-  uint32_t now = millis();
-  bool failed = false;
-  if (s_discSeen)
+  if (code == 201 || code == 210 || code == 211 || code == 212) return WR_NOT_FOUND;
+  bool connectedBefore = W.state == W_TRY ? W.connectedTry : W.connectedSaved; // these credentials worked this boot
+  if (code == 204 && wasUp) return WR_LOST;
+  if (code == 15 || code == 202 || (code == 204 && !connectedBefore)) return WR_AUTH;
+  if (wasUp || (code == 204 && connectedBefore)) return WR_LOST;
+  return WR_OTHER;
+}
+
+static void wifiTransition(WifiState state, uint8_t code = 0, WifiReason reason = WR_NONE, uint32_t wait = 0)
+{
+  WifiState old = W.state;
+  W.state = state;
+  Serial.printf("wifi: %s -> %s (sebep=%u/%s, bekleme=%u)\n", WIFI_STATES[old], WIFI_STATES[state],
+                (unsigned)code, WIFI_REASONS[reason], (unsigned)wait);
+}
+
+static void wifiDisconnect()
+{
+  if (net_status().wifiUp) W.downSince = millis();
+  s_expectedUntil = millis() + TRY_IGNORE_MS;
+  s_wifiLostFlag = true;
+  WiFi.disconnect(false);
+  setWifiStatus(false, net_status().wifiReason, net_status().wifiCode, W.downSince);
+}
+
+static void wifiBegin(bool candidate)
+{
+  W.started = millis();
+  portENTER_CRITICAL(&s_mux);
+  s_discSeen = false;
+  s_gotIpFlag = false;
+  portEXIT_CRITICAL(&s_mux);
+  const char *ssid = candidate ? W.trySsid : W.ssid;
+  const char *pass = candidate ? W.tryPass : W.pass;
+  WiFi.begin(ssid, pass[0] ? pass : nullptr);
+  wifiTransition(candidate ? W_TRY : W_CONNECTING);
+}
+
+static void wifiResumeSaved()
+{
+  W.tryId = 0;
+  W.connectedTry = false;
+  memset(W.trySsid, 0, sizeof(W.trySsid));
+  memset(W.tryPass, 0, sizeof(W.tryPass));
+  W.failures = 0;
+  wifiDisconnect();
+  if (W.ssid[0]) wifiBegin(false);
+  else wifiTransition(W_OFF);
+}
+
+static void wifiFailure(uint8_t code, WifiReason reason, uint32_t downMs)
+{
+  if (W.state == W_UP) W.downSince = downMs;
+  wifiDisconnect();
+  setWifiStatus(false, reason, code, W.downSince);
+  if (W.state == W_TRY)
   {
-    s_discSeen = false;
-    if ((int32_t)(s_discMs - s_try.start) >= TRY_IGNORE_MS) failed = true;
+    uint16_t id = W.tryId;
+    post(NE_WIFI_TRY, reason, 0, id);
+    wifiResumeSaved();
+    return;
   }
-  if (!failed && now - s_try.start > TRY_TIMEOUT_MS) failed = true;
-  if (failed)
-  {
-    s_try.active = false;
-    WiFi.disconnect(false);
-    Serial.println("wifi: deneme basarisiz");
-    post(NE_WIFI_TRY, 0);
-  }
+  if (W.state == W_UP) W.failures = 0;
+  uint8_t index = W.failures < sizeof(WIFI_BACKOFF_S) ? W.failures : sizeof(WIFI_BACKOFF_S) - 1;
+  uint32_t wait = WIFI_BACKOFF_S[index] ? jitter(WIFI_BACKOFF_S[index] * 1000u) : 0;
+  if (W.failures < 255) W.failures++;
+  W.next = millis() + wait;
+  wifiTransition(W_WAIT, code, reason, wait);
 }
 
 // ---- scan ------------------------------------------------------------------------
 static bool s_scanning;
+static uint8_t s_scanQueued;
 static uint32_t s_scanStart;
 #define SCAN_TIMEOUT_MS 15000
+static void scanStart();
+
+static void scanFinish(int result)
+{
+  s_scanning = false;
+  W.scanPending = false;
+  post(NE_SCAN, result);
+  WifiState back = W.scanReturn;
+  if (back == W_UP || back == W_TRY_UP)
+  {
+    if (WiFi.status() == WL_CONNECTED) wifiTransition(back);
+    else
+    {
+      if (W.ssid[0])
+      {
+        W.next = millis() + 2000;
+        wifiTransition(W_WAIT, net_status().wifiCode, net_status().wifiReason, 2000);
+      }
+      else wifiTransition(W_OFF);
+    }
+  }
+  else if (W.ssid[0])
+  {
+    W.next = millis() + 2000;
+    wifiTransition(W_WAIT, net_status().wifiCode, net_status().wifiReason, 2000);
+  }
+  else wifiTransition(W_OFF);
+  if (back == W_TRY_UP && W.state != W_TRY_UP) W.tryId = 0;
+  if (s_scanQueued)
+  {
+    s_scanQueued--;
+    W.scanReturn = W.state;
+    W.scanRequest = millis();
+    W.scanPending = false;
+    wifiTransition(W_SCAN);
+    scanStart();
+  }
+}
 
 static void scanStart()
 {
+  W.scanAttempt = millis();
   WiFi.scanDelete();
   if (WiFi.scanNetworks(true, false) == WIFI_SCAN_FAILED)
   {
-    Serial.println("tarama: baslatilamadi");
-    post(NE_SCAN, -1);
+    if (millis() - W.scanRequest >= SCAN_RETRY_LIMIT_MS) scanFinish(-1);
     return;
   }
   s_scanning = true;
@@ -544,23 +678,28 @@ static void scanStart()
 
 static void scanService()
 {
-  if (!s_scanning) return;
+  if (W.state != W_SCAN) return;
+  if (!s_scanning)
+  {
+    if (millis() - W.scanRequest >= SCAN_RETRY_LIMIT_MS) scanFinish(-1);
+    else if (millis() - W.scanAttempt >= SCAN_RETRY_MS &&
+             (!W.scanPending || millis() - W.started >= SCAN_SETTLE_MS)) scanStart();
+    return;
+  }
   int n = WiFi.scanComplete();
   if (n == WIFI_SCAN_RUNNING)
   {
     if (millis() - s_scanStart > SCAN_TIMEOUT_MS)
     {
-      s_scanning = false;
       WiFi.scanDelete();
-      post(NE_SCAN, -1);
+      scanFinish(-1);
     }
     return;
   }
-  s_scanning = false;
   if (n < 0)
   {
     WiFi.scanDelete();
-    post(NE_SCAN, -1);
+    scanFinish(-1);
     return;
   }
   static NetScanItem tmp[SCAN_MAX];
@@ -601,7 +740,7 @@ static void scanService()
   s_scanCount = cnt;
   portEXIT_CRITICAL(&s_mux);
   Serial.printf("tarama: %d ag bulundu (%d benzersiz)\n", n, cnt);
-  post(NE_SCAN, cnt);
+  scanFinish(cnt);
 }
 
 static void sntpCb(struct timeval *) { time_note_ntp(); }
@@ -609,11 +748,50 @@ static void sntpCb(struct timeval *) { time_note_ntp(); }
 static void wifiService()
 {
   static uint32_t lastRssi;
-  if (s_gotIpFlag)
+  bool gotIp, disconnected;
+  uint8_t code;
+  uint32_t discMs;
+  portENTER_CRITICAL(&s_mux);
+  gotIp = s_gotIpFlag;
+  s_gotIpFlag = false;
+  disconnected = s_discSeen;
+  s_discSeen = false;
+  code = s_discCode;
+  discMs = s_discMs;
+  portEXIT_CRITICAL(&s_mux);
+  if (disconnected && code == 8 && (int32_t)(discMs - s_expectedUntil) <= 0)
   {
-    s_gotIpFlag = false;
+    disconnected = false;
+  }
+  if (disconnected && W.state == W_TRY && (int32_t)(discMs - W.started) < TRY_IGNORE_MS)
+    disconnected = false;
+  if (disconnected)
+  {
+    gotIp = false;
+    bool wasUp = W.state == W_UP || W.state == W_TRY_UP ||
+                 (W.state == W_SCAN && (W.scanReturn == W_UP || W.scanReturn == W_TRY_UP));
+    WifiReason reason = wifiReason(code, wasUp);
+    if (W.state == W_SCAN)
+    {
+      W.scanReturn = W_WAIT;
+      if (wasUp) W.downSince = discMs;
+      setWifiStatus(false, reason, code, W.downSince);
+    }
+    else if (W.state == W_TRY_UP)
+    {
+      W.downSince = discMs;
+      setWifiStatus(false, reason, code, W.downSince);
+      wifiResumeSaved();
+    }
+    else if (W.state == W_CONNECTING || W.state == W_UP || W.state == W_TRY)
+      wifiFailure(code, reason, discMs);
+  }
+  if (gotIp && (W.state == W_CONNECTING || W.state == W_TRY) && WiFi.status() == WL_CONNECTED &&
+      WiFi.SSID() == (W.state == W_TRY ? W.trySsid : W.ssid))
+  {
     String ip = WiFi.localIP().toString();
     setStatus(true, WiFi.RSSI(), ip.c_str(), net_status().wsUp);
+    setWifiStatus(true, WR_NONE, net_status().wifiCode, 0);
     Serial.printf("wifi: baglandi ip=%s rssi=%d\n", ip.c_str(), WiFi.RSSI());
     if (!s_sntpStarted)
     {
@@ -622,22 +800,24 @@ static void wifiService()
       configTzTime(TZ_ISTANBUL, "pool.ntp.org");
     }
     if (!S.hold) S.nextAttempt = millis(); // wifi is back: do not sit out an old backoff
-    if (s_try.active)
+    W.upSince = millis();
+    W.downSince = 0;
+    if (W.state == W_TRY)
     {
-      s_try.active = false;
-      post(NE_WIFI_TRY, 1);
+      W.connectedTry = true;
+      wifiTransition(W_TRY_UP);
+      post(NE_WIFI_TRY, WR_NONE, 0, W.tryId);
     }
+    else { W.connectedSaved = true; wifiTransition(W_UP); }
   }
-  if (WiFi.status() != WL_CONNECTED)
+  if (W.state == W_CONNECTING || W.state == W_TRY)
   {
-    if (net_status().wifiUp)
-    {
-      setStatus(false, 0, "", net_status().wsUp);
-      Serial.println("wifi: baglanti yok");
-    }
-    return;
+    if (millis() - W.started >= WIFI_TIMEOUT_MS)
+      wifiFailure(net_status().wifiCode, WR_OTHER, millis());
   }
-  if (millis() - lastRssi > 2000)
+  if (W.state == W_UP && W.failures && millis() - W.upSince >= STABLE_MS) W.failures = 0;
+  if (W.state == W_WAIT && W.ssid[0] && (int32_t)(millis() - W.next) >= 0) wifiBegin(false);
+  if (net_status().wifiUp && millis() - lastRssi > 2000)
   {
     lastRssi = millis();
     setStatus(true, WiFi.RSSI(), nullptr, net_status().wsUp);
@@ -649,29 +829,77 @@ static void handleCmd(NetCmd &c)
   switch (c.type)
   {
   case NC_WIFI:
-    s_try.active = false;
-    WiFi.disconnect(false);
-    setStatus(false, 0, "", net_status().wsUp);
-    if (c.a && c.a[0])
+  {
+    const char *ssid = c.a ? c.a : "";
+    const char *pass = c.b ? c.b : "";
+    bool sameSaved = strcmp(W.ssid, ssid) == 0 && strcmp(W.pass, pass) == 0;
+    bool sameTry = strcmp(W.trySsid, ssid) == 0 && strcmp(W.tryPass, pass) == 0;
+    bool keep = (W.state == W_UP && sameSaved) || (W.state == W_TRY_UP && sameTry);
+    snprintf(W.ssid, sizeof(W.ssid), "%s", ssid);
+    snprintf(W.pass, sizeof(W.pass), "%s", pass);
+    if (keep)
     {
-      Serial.printf("wifi: \"%s\" agina baglaniliyor\n", c.a);
-      WiFi.begin(c.a, c.b && c.b[0] ? c.b : nullptr);
+      W.tryId = 0;
+      W.connectedSaved = true;
+      W.connectedTry = false;
+      memset(W.trySsid, 0, sizeof(W.trySsid));
+      memset(W.tryPass, 0, sizeof(W.tryPass));
+      W.upSince = millis();
+      if (W.state != W_UP) wifiTransition(W_UP);
+      break;
     }
+    if (!sameSaved) W.connectedSaved = false;
+    W.failures = 0;
+    W.tryId = 0;
+    wifiDisconnect();
+    setWifiStatus(false, WR_NONE, net_status().wifiCode, W.downSince);
+    if (W.state == W_SCAN)
+    {
+      W.scanReturn = W_WAIT;
+      break;
+    }
+    if (W.ssid[0]) wifiBegin(false);
+    else wifiTransition(W_OFF);
     break;
+  }
   case NC_WIFI_TRY:
-    WiFi.disconnect(false);
-    setStatus(false, 0, "", net_status().wsUp);
-    if (c.a && c.a[0])
+  {
+    if (W.state == W_SCAN)
     {
-      Serial.printf("wifi: \"%s\" agina baglaniliyor (kurulum)\n", c.a);
-      s_discSeen = false;
-      s_try.active = true;
-      s_try.start = millis();
-      WiFi.begin(c.a, c.b && c.b[0] ? c.b : nullptr);
+      WiFi.scanDelete();
+      s_scanning = false;
+      W.scanPending = false;
+      post(NE_SCAN, -1);
+      while (s_scanQueued) { s_scanQueued--; post(NE_SCAN, -1); }
     }
+    bool sameTry = strcmp(W.trySsid, c.a ? c.a : "") == 0 && strcmp(W.tryPass, c.b ? c.b : "") == 0;
+    snprintf(W.trySsid, sizeof(W.trySsid), "%s", c.a ? c.a : "");
+    snprintf(W.tryPass, sizeof(W.tryPass), "%s", c.b ? c.b : "");
+    W.connectedTry = (sameTry && W.connectedTry) ||
+                     (strcmp(W.trySsid, W.ssid) == 0 && strcmp(W.tryPass, W.pass) == 0 && W.connectedSaved);
+    W.tryId = c.id;
+    wifiDisconnect();
+    if (W.trySsid[0]) wifiBegin(true);
+    else { wifiTransition(W_TRY); wifiFailure(0, WR_OTHER, millis()); }
+    break;
+  }
+  case NC_WIFI_TRY_CANCEL:
+    if (W.state == W_TRY || W.state == W_TRY_UP) wifiResumeSaved();
     break;
   case NC_SCAN:
-    scanStart();
+    if (W.state == W_TRY) { post(NE_SCAN, -1); break; }
+    if (W.state == W_SCAN) { if (s_scanQueued < 255) s_scanQueued++; break; }
+    W.scanReturn = W.state;
+    W.scanRequest = millis();
+    W.scanAttempt = W.scanRequest - SCAN_RETRY_MS;
+    W.scanPending = W.state == W_CONNECTING;
+    if (W.scanPending)
+    {
+      wifiDisconnect();
+      W.started = millis();
+    }
+    wifiTransition(W_SCAN);
+    if (!W.scanPending) scanStart();
     break;
   case NC_WS_START:
     if (S.ws) endAttempt(WD_LOST, 0, "yeniden baslatma");
@@ -723,16 +951,18 @@ static void net_task(void *)
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false); // modem sleep adds up to ~100 ms to every frame
-  WiFi.setAutoReconnect(true);
+  WiFi.setAutoReconnect(false);
   WiFi.setHostname("personel-takip");
   WiFi.onEvent(onWifiEvent);
+  W.bootMs = millis();
+  W.downSince = W.bootMs;
+  setWifiStatus(false, WR_NONE, 0, W.bootMs);
 
   for (;;)
   {
     NetCmd c;
     if (xQueueReceive(s_cmds, &c, pdMS_TO_TICKS(S.ws ? 4 : 50)) == pdTRUE) handleCmd(c);
     wifiService();
-    tryService();
     scanService();
 
     if (S.wanted && !S.ws && net_status().wifiUp && (int32_t)(millis() - S.nextAttempt) >= 0) startAttempt();

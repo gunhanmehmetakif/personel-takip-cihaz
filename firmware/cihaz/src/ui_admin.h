@@ -11,6 +11,7 @@
  ******************************************************************************/
 #pragma once
 #include <stdint.h>
+#include "net.h"
 
 enum AdminAction : uint8_t
 {
@@ -29,6 +30,9 @@ struct AdminInfo
   char ip[16];   // empty = no WiFi
   char ssid[33]; // not shown by the current design
   int rssi;      // dBm; 0 = unknown
+  bool wifiUp;
+  WifiReason wifiReason;
+  uint8_t wifiCode;
   bool serverUp;
   uint32_t pending;
   char server[64]; // not shown by the current design

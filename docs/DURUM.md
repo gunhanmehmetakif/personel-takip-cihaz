@@ -1,6 +1,6 @@
 # DURUM — Personel Takip Cihazı
 
-Son güncelleme: 2026-11-14 (sürüm 0.6.0, kuyruk güvenliği). Sözleşme `docs/cihaz-api-sozlesmesi.md` (**v3 + eki**).
+Son güncelleme: 2026-11-18 (sürüm 0.6.1, WiFi bağlantı yöneticisi). Sözleşme `docs/cihaz-api-sozlesmesi.md` (**v3 + eki**).
 İddialar `docs/BULGULAR.md`, test düzeni `docs/test-duzeni.md`, panel devri `docs/PANEL-DEVIR.md`.
 Ekran tasarımları: https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
 
@@ -13,13 +13,21 @@ Ekran tasarımları: https://claude.ai/artifact/SizX9FgHYeu8ohgWnXJLt1
   yapısal bozuklukta PSRAM ile yeniden kurma; tanımlama `scanId`'si 900001'den; bekleyen sayım açılışta kuyruktan.
   Kartta dev ile doğrulandı (B51). Yeni olaylar `queueGap`, `queueBadSlot`, `queueRebuilt`. Seri: `kuyruk`,
   `kuyruk ekle N|boz|bosluk|cift` (yalnız dev). dev %68,4, release %67,5.
+- **0.6.1 WiFi bağlantı yöneticisi (2026-11-18):** saha hatası: kayıtlı ağ yokken "WiFi değiştir" taraması hep
+  başarısız (B53). Kütüphanenin otomatik tekrarı kapalı; `net.cpp` kendi durum makinesi (bekleme 0/5/10/20/30 sn,
+  tarama her durumda öncelikli, deneme id'li, iptal/başarısızlıkta kayıtlı ağa dönüş yöneticide). Kopma nedeni
+  ekranda (uyarı + alt satır, QR, deneme sonucu, Teşhis); panele gitmez (PRD 2026-11-18). dev %68,5, release %67,6.
+  **Kartta denenmedi** (USB port görünmedi); kullanıcı panelden yükleyip deneyecek.
 - Kararlar 2026-11-14: PIN panelde her zaman görünür, cihaz eklerken zorunlu, USB'den PIN sıfırlama yok;
   `firmware` tüm cihazlara tek değer (PRD karar kaydı, sözleşme §4).
 - Temizlik: kullanılmayan `pal::SAVED_*` ve `sc700_66` fontu silindi.
 
 ## Sıradaki adımlar
 
-1. Commit + GitHub tamam (2026-11-14): gizli depo `gunhanmehmetakif/personel-takip-cihaz`, release `v0.6.0`. Yeni sürüm = `pio run -e release` + `gh release create vX.Y.Z` (3 dosya, "Neler değişti", SHA-256), onayla.
+0. 0.6.1 kart testi: kayıtlı ağ kapalıyken WiFi değiştir listesi gelir; bağlıyken tarama (sunucu kopmamalı); modem
+   kapat/aç sonrası ≤30 sn dönüş; yanlış şifrede "Şifre kabul edilmedi"; iptal + hemen yeniden dene (eski sonuç
+   karışmamalı). Seri log: `wifi: A -> B (sebep=..)`.
+1. GitHub: gizli depo `gunhanmehmetakif/personel-takip-cihaz`, son release `v0.6.1` (2026-11-18). Yeni sürüm = `pio run -e release` + `gh release create vX.Y.Z` (3 dosya, "Neler değişti", SHA-256), onayla.
 2. Panel tarafı (panel projesi): PT2e olay günlüğü + PIN → PT2c yerel gerçek kart (0.6.0 kuyruk denemesi burada) → PT4 GitHub'dan USB güncelleme.
 3. 24 saat dayanıklılık (Adım 6, sunucu işini bekletmez): sahte sunucuya bağlı gece prizde; gün içinde 3-4 fiş
    çek/tak, bir kez modem kapat/aç; kuyruk dolu testi (`kuyruk ekle` ile); bellek ve olay günlüğü izlenir.

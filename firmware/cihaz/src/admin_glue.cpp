@@ -179,6 +179,9 @@ static void info(AdminInfo &out)
   snprintf(out.ip, sizeof(out.ip), "%s", ns.wifiUp ? ns.ip : "");
   snprintf(out.ssid, sizeof(out.ssid), "%s", g_set.ssid);
   out.rssi = ns.wifiUp ? ns.rssi : 0;
+  out.wifiUp = ns.wifiUp;
+  out.wifiReason = ns.wifiReason;
+  out.wifiCode = ns.wifiCode;
   out.serverUp = session_link_ready();
   out.pending = queue_unacked();
   snprintf(out.server, sizeof(out.server), "%s", g_set.server);

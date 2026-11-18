@@ -11,6 +11,7 @@
  ******************************************************************************/
 #pragma once
 #include <stdint.h>
+#include "net.h"
 
 enum SetupPage : uint8_t
 {
@@ -35,5 +36,5 @@ void setup_tick(); // main loop
 
 // From session_on_net().
 void setup_on_scan(int count); // NE_SCAN
-void setup_on_wifi_try(bool connected); // NE_WIFI_TRY
+void setup_on_wifi_try(WifiReason reason, uint16_t id); // NE_WIFI_TRY
 void setup_on_pair_result(PairOutcome outcome);

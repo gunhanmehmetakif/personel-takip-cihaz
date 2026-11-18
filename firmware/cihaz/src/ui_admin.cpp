@@ -78,7 +78,7 @@ static lv_obj_t *s_infoVal[6];
 static lv_obj_t *s_pctLbl[2];
 static uint32_t s_infoAt;
 static lv_obj_t *s_diagPage;
-static lv_obj_t *s_diagStatus[6];
+static lv_obj_t *s_diagStatus[7];
 static lv_obj_t *s_diagEvents[12];
 static uint32_t s_diagAt;
 
@@ -648,7 +648,9 @@ static void fill_diag()
 {
   if (!s_diagPage) return;
   NfcHealth h = nfc_health();
-  char lines[6][96];
+  AdminInfo in = {};
+  if (s_h->info) s_h->info(in);
+  char lines[7][96];
   snprintf(lines[0], sizeof(lines[0]), T_ADMIN_DIAG_READER_FMT, h.up ? T_ADMIN_DIAG_WORKING : T_ADMIN_DIAG_NOT_WORKING);
   snprintf(lines[1], sizeof(lines[1]), T_ADMIN_DIAG_RESETS_FMT, (unsigned)h.resets);
   snprintf(lines[2], sizeof(lines[2]), T_ADMIN_DIAG_READY_FMT, h.irq ? T_ADMIN_DIAG_IRQ : T_ADMIN_DIAG_POLL);
@@ -656,7 +658,12 @@ static void fill_diag()
   if (h.lastCardMs) snprintf(lines[4], sizeof(lines[4]), T_ADMIN_DIAG_LAST_FMT, (unsigned)((millis() - h.lastCardMs) / 1000));
   else snprintf(lines[4], sizeof(lines[4]), "%s", T_ADMIN_DIAG_LAST_NONE);
   snprintf(lines[5], sizeof(lines[5]), T_ADMIN_DIAG_BOOT_FMT, boot_reset_name(), boot_prev_reset_name());
-  for (int i = 0; i < 6; i++)
+  if (in.wifiUp) snprintf(lines[6], sizeof(lines[6]), "%s", T_ADMIN_DIAG_WIFI_UP);
+  else if (in.wifiReason == WR_NOT_FOUND) snprintf(lines[6], sizeof(lines[6]), "%s", T_ADMIN_DIAG_WIFI_NOT_FOUND);
+  else if (in.wifiReason == WR_AUTH) snprintf(lines[6], sizeof(lines[6]), "%s", T_ADMIN_DIAG_WIFI_AUTH);
+  else if (in.wifiReason == WR_LOST) snprintf(lines[6], sizeof(lines[6]), "%s", T_ADMIN_DIAG_WIFI_LOST);
+  else snprintf(lines[6], sizeof(lines[6]), T_ADMIN_DIAG_WIFI_OTHER_FMT, (unsigned)in.wifiCode);
+  for (int i = 0; i < 7; i++)
     if (strcmp(lv_label_get_text(s_diagStatus[i]), lines[i]) != 0) lv_label_set_text(s_diagStatus[i], lines[i]);
 
   EvRecord records[12];
@@ -717,7 +724,7 @@ static void build_diag(lv_obj_t *root)
   lv_obj_set_style_pad_ver(body, 10, 0);
   lv_obj_set_style_pad_row(body, 5, 0);
   lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
-  for (int i = 0; i < 6; i++)
+  for (int i = 0; i < 7; i++)
   {
     s_diagStatus[i] = label(body, &lv_font_b400_13, pal::TEXT, "");
     lv_obj_set_width(s_diagStatus[i], SCREEN_W - 32);

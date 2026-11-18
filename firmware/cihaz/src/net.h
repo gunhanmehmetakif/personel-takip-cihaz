@@ -1,6 +1,6 @@
 /*******************************************************************************
  * net.h - the network side, run by one core-0 task so the UI never waits on a
- * socket: WiFi (STA, auto reconnect), SNTP, the pairing POST, the WebSocket
+ * socket: WiFi (STA, own reconnect manager), SNTP, the pairing POST, the WebSocket
  * session (connect / backoff / heartbeat) and the wss test.
  *
  * The protocol itself (hello, scan, state ...) lives in session.cpp on the main
@@ -22,6 +22,16 @@ enum WsDown : uint8_t
   WD_PROTOCOL,     // server closed with 4426 (protocol version not supported): retried every 10 min
 };
 
+// Why the station is not connected. Grouped from the IDF disconnect reason (NetStatus.wifiCode keeps the raw one).
+enum WifiReason : uint8_t
+{
+  WR_NONE,      // connected, or nothing tried yet
+  WR_NOT_FOUND, // network not visible (201 NO_AP_FOUND, 210-212 NO_AP_FOUND_*)
+  WR_AUTH,      // password most likely wrong (15 4WAY_HANDSHAKE_TIMEOUT, 202 AUTH_FAIL; 204 only if never connected)
+  WR_LOST,      // the link was up and dropped (beacon timeout, AP left, ...)
+  WR_OTHER,     // anything else, or a try that timed out
+};
+
 enum NetEventType : uint8_t
 {
   NE_WS_UP,
@@ -29,7 +39,7 @@ enum NetEventType : uint8_t
   NE_WS_TEXT, // text = frame (heap)
   NE_PAIR,    // v = HTTP status (<= 0: transport error), text = body or error (heap)
   NE_SCAN,    // v = number of networks found (< 0: scan failed); read them with net_scan_results()
-  NE_WIFI_TRY, // v = 1 connected (got an IP), 0 failed; answer to net_wifi_try()
+  NE_WIFI_TRY, // answer to net_wifi_try(): v = WifiReason (WR_NONE = connected, got an IP), aux = attempt id
 };
 
 struct NetEvent
@@ -54,6 +64,9 @@ struct NetStatus
   int rssi;
   char ip[16];
   bool wsUp;
+  WifiReason wifiReason; // last cause while down; WR_NONE when up
+  uint8_t wifiCode;      // raw IDF reason of the last disconnect (0 = none yet)
+  uint32_t wifiDownMs;   // millis() when the link went down (0 while up)
 };
 
 void net_begin(QueueHandle_t events);
@@ -61,11 +74,17 @@ NetStatus net_status();
 // WebSocket reconnects since boot (connects after the first one); any core.
 uint32_t net_ws_reconnects();
 
-bool net_wifi(const char *ssid, const char *pass); // empty ssid = disconnect
-// Setup flow: a connection attempt that reports back (NE_WIFI_TRY). On failure the radio is left disconnected
-// (no endless retry); the caller restores the saved network with net_wifi() if it wants it back.
-bool net_wifi_try(const char *ssid, const char *pass);
-// Async scan of visible networks (hidden ones are skipped); NE_SCAN follows.
+// Sets the saved network the manager keeps connected (retry with backoff, capped at 30 s). Empty ssid = forget and
+// stay off. If the link is already up on this exact ssid/pass (a try that just succeeded) it is kept as is.
+bool net_wifi(const char *ssid, const char *pass);
+// Setup flow: one attempt on a candidate network, reported once by NE_WIFI_TRY with the returned id (0 = command
+// queue full, no event follows). The saved network is paused meanwhile. On failure the manager goes back to the
+// saved network by itself; on success the link stays up until net_wifi() (save) or net_wifi_try_cancel().
+uint16_t net_wifi_try(const char *ssid, const char *pass);
+// Drops a running or succeeded attempt and goes back to the saved network. Harmless when there is none.
+bool net_wifi_try_cancel();
+// Async scan of visible networks (hidden ones are skipped); NE_SCAN follows. Works in every state: a running
+// connect attempt to the saved network is interrupted for it. Fails (v < 0) only while a net_wifi_try() runs.
 bool net_scan_start();
 // Copies the last scan result: strongest first, one entry per SSID. Returns the count.
 int net_scan_results(NetScanItem *out, int max);

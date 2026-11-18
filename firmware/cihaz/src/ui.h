@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <lvgl.h>
+#include "net.h"
 
 enum ResultKind : uint8_t
 {
@@ -47,10 +48,11 @@ void ui_tick(); // result timeout and progress bar, identify timeout
 // WiFi level: 0 none, 1 weak (Zayif), 2 medium (Orta), 3 strong (Guclu).
 // The one place that maps dBm to a level (idle screen and admin info page share it); 0 dBm = unknown.
 inline int ui_wifi_level(int rssi) { return rssi == 0 ? 0 : (rssi >= -60 ? 3 : (rssi >= -70 ? 2 : 1)); }
-void ui_set_status(int wifiLevel, bool serverUp, uint32_t pending);
+void ui_set_status(int wifiLevel, bool serverUp, uint32_t pending, WifiReason wifiReason = WR_NONE);
 void ui_set_clock(bool known, const struct tm &local);
 void ui_set_device_name(const char *name);
-void ui_set_notice(NoticeLevel level, const char *text);
+// sub: optional second line (a T_ constant, kept by pointer); replaces the idle hint under the notice.
+void ui_set_notice(NoticeLevel level, const char *text, const char *sub = nullptr);
 
 void ui_show_result(const ResultView &v, uint32_t ms);
 bool ui_result_active();

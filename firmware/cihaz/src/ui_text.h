@@ -43,6 +43,9 @@
   X(T_NOTICE_IDLE, b600_23, "Kartınızı okutun") \
   X(T_NOTICE_REVOKED, b600_23, "Eşleşme geçersiz") \
   X(T_NOTICE_NO_WIFI, b600_23, "WiFi ayarı gerekli") \
+  X(T_NOTICE_WIFI_NOT_FOUND, b600_23, "WiFi bulunamadı") \
+  X(T_NOTICE_WIFI_AUTH, b600_23, "WiFi şifresi yanlış") \
+  X(T_NOTICE_WIFI_CHANGE, b400_15, "Yönetimden WiFi değiştirin") \
   X(T_NOTICE_PAIRING, b600_23, "Eşleşiyor…") \
   X(T_NOTICE_UNPAIRED, b600_23, "Eşleşme gerekli") \
   X(T_NOTICE_TIME, b600_23, "Saat bekleniyor") \
@@ -56,6 +59,8 @@
   X(T_QR_CAPTION_ON, b500_13, "Telefonla okutun") \
   X(T_QR_CAPTION_OFF, b500_13, "Telefonla giriş kapalı") \
   X(T_QR_OVERLAY_NO_WIFI, b700_15, "WiFi bağlantısı yok") \
+  X(T_QR_OVERLAY_WIFI_NOT_FOUND, b700_15, "Kayıtlı WiFi bulunamadı") \
+  X(T_QR_OVERLAY_WIFI_AUTH, b700_15, "WiFi şifresi kabul edilmedi") \
   X(T_QR_OVERLAY_NO_SERVER, b700_15, "Sunucuya ulaşılamıyor") \
   X(T_QR_OVERLAY_SUB, b400_12, "QR şu an çalışmıyor") \
   /* long press (admin menu) card */ \

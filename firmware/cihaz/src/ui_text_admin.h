@@ -50,6 +50,11 @@
   X(T_ADMIN_DIAG_LAST_FMT, b400_13, "Son kart: %u sn önce") \
   X(T_ADMIN_DIAG_LAST_NONE, b400_13, "Son kart: -") \
   X(T_ADMIN_DIAG_BOOT_FMT, b400_13, "Açılış: %s (önceki: %s)") \
+  X(T_ADMIN_DIAG_WIFI_UP, b400_13, "WiFi: Bağlı") \
+  X(T_ADMIN_DIAG_WIFI_NOT_FOUND, b400_13, "Son sorun: Ağ bulunamadı") \
+  X(T_ADMIN_DIAG_WIFI_AUTH, b400_13, "Son sorun: Şifre kabul edilmedi") \
+  X(T_ADMIN_DIAG_WIFI_LOST, b400_13, "Son sorun: Bağlantı koptu") \
+  X(T_ADMIN_DIAG_WIFI_OTHER_FMT, b400_13, "Son sorun: Diğer (kod %u)") \
   X(T_ADMIN_DIAG_EVENTS, b600_16, "Son olaylar") \
   X(T_ADMIN_DIAG_EVENT_FMT, b400_13, "%s  %s  %ld") \
   X(T_ADMIN_EV_BOOT, b400_13, "Açılış") \
