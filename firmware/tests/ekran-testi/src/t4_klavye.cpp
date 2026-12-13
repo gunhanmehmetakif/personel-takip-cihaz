@@ -156,7 +156,7 @@ lv_obj_t *build_t4_klavye()
   lv_obj_t *scr = th_screen(0x11241C);
   th_on_delete(scr, on_delete);
 
-  lv_obj_t *hdr = th_label(scr, &lv_font_b500_12, 0xA9B8AE, "Kurulum, adım 2 / 3: DagciDogal_Magaza şifresi", 370);
+  lv_obj_t *hdr = th_label(scr, &lv_font_b500_12, 0xA9B8AE, "Kurulum, adım 2 / 3: OrnekMagaza şifresi", 370);
   lv_obj_set_pos(hdr, 8, 18);
 
   s_ta = lv_textarea_create(scr);

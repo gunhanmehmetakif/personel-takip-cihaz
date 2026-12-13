@@ -27,6 +27,8 @@ Kasa üç boyutlu yazıcıda basılır. Ön kasaya ekran kartı, kart okuyucu ve
   <img src="docs/vitrin/montaj.gif" alt="3D montaj animasyonu" width="820">
 </p>
 
+Baskı dosyaları (ön kasa 3MF, arka kapak ve tutucular STL), baskı ayarları ve vida listesi [`kasa/`](kasa/) klasöründe.
+
 ## Gerçek cihaz
 
 <p align="center">
@@ -118,6 +120,7 @@ Yönetim sayfasında eşleştirme kodu üretin. Cihazın kurulum ekranında sunu
 firmware/cihaz/       Cihaz yazılımı (src/, LVGL ayarı, font ve ikon üreticileri)
 firmware/tests/       Donanım denemeleri: ekran, ses, kuyruk/güç kesintisi, saat, tarayıcıdan USB yükleme
 tools/mock-server/    Sözleşmeyi uygulayan sahte sunucu, simülatör ve testler
+kasa/                 3D baskı dosyaları (ön kasa 3MF, arka kapak ve tutucular STL)
 docs/                 Cihaz-sunucu sözleşmesi, vitrin görselleri
 ```
 

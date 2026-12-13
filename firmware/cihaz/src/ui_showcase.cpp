@@ -130,7 +130,7 @@ static void page_scroll()
     lv_obj_set_style_radius(row, 8, 0);
     lv_obj_set_pos(icon(row, &img_card_20, pal::TEXT_MUTED), 14, 18);
     char buf[48];
-    snprintf(buf, sizeof(buf), "Satır %d · DagciDogal_Magaza", i);
+    snprintf(buf, sizeof(buf), "Satır %d · OrnekMagaza", i);
     lv_obj_set_pos(label(row, &lv_font_b600_17, pal::TEXT, buf), 48, 8);
     lv_obj_set_pos(label(row, &lv_font_b400_13, pal::TEXT_MUTED, "Kanal 6 · WPA2"), 48, 32);
   }
