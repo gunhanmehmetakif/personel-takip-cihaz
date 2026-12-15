@@ -1,6 +1,6 @@
 # Personel Takip Cihazı
 
-Mağaza girişine asılan, personel kartı veya QR ile giriş-çıkış alan dokunmatik ekranlı cihaz. İnternet kesilse de okutmaları kaybetmez.
+Mağaza girişine asılan, personel kartı veya telefondan QR ile giriş-çıkış alan dokunmatik ekranlı cihaz. İnternet kesilse de okutmaları kaybetmez.
 
 ![ESP32-S3](https://img.shields.io/badge/ESP32--S3-000000?logo=espressif&logoColor=white)
 ![PlatformIO](https://img.shields.io/badge/PlatformIO-F5822A?logo=platformio&logoColor=white)
@@ -9,17 +9,72 @@ Mağaza girişine asılan, personel kartı veya QR ile giriş-çıkış alan dok
 ![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![Lisans](https://img.shields.io/badge/Lisans-MIT-green)
 
-![Personel takip cihazı](docs/vitrin/kapak.jpg)
+![Personel takip cihazı](docs/vitrin/kapak-afis.png)
 
-## Ne işe yarar
+## Ne yapar
 
-Personel işe gelince kartını cihazın altına yaklaştırır. Ekranda adı, "Giriş" ya da "Çıkış" yazısı ve saati belirir, hoparlörden kısa bir ses çıkar. Kartı yanında olmayan personel ekrandaki QR kodu telefonuyla tarar. Kayıtlar web panelindeki personel takip modülüne gider. Bağlantı yoksa cihaz okutmaları kendi hafızasında saklar, internet gelince sırayla gönderir. Kurulum, WiFi seçimi ve panelle eşleştirme cihazın ekranından yapılır.
+- **Kart okutunca anında sonuç:** Ekranda GİRİŞ ya da ÇIKIŞ, personelin adı ve saat görünür, hoparlörden kısa bir ses çıkar.
+- **Kartı olmayan telefonla girer:** Ekrandaki, zamanla değişen QR kod telefonla okutulur.
+- **İnternet kesilse de kayıp yok:** Okutmalar cihazın hafızasında bekler, bağlantı gelince sırayla web paneline gider.
 
 <p align="center">
-  <img src="docs/vitrin/magaza.jpg" alt="Mağaza girişinde kart okutma" width="820">
+  <img src="docs/vitrin/tanitim-onizleme.gif" alt="Personel takip cihazı tanıtımı" width="820">
 </p>
 
-## Nasıl birleşiyor
+<!-- VIDEO: GitHub web düzenleyicisinden sürükle-bırak ile eklenecek -->
+**Tam tanıtım videosu:** (video buraya eklenecek)
+
+## Nasıl kullanılır
+
+### Kart
+
+Personel işe gelince kartını cihazın altına yaklaştırır (PN532 okuyucu). Ekranda ad, GİRİŞ/ÇIKIŞ ve saat belirir. Aynı kart 60 saniye içinde tekrar okutulursa yok sayılır; çift kayıt oluşmaz.
+
+<p align="center">
+  <img src="docs/vitrin/anim-kart.gif" alt="Cihaz duvarda, kart okutma" width="720">
+</p>
+
+### Telefonla QR
+
+Kartı yanında olmayan personel, cihaz ekranındaki QR kodu telefonuyla okutur. QR cihaza özeldir, imzalıdır ve kısa sürede değişir. Telefonda panelin sayfası açılır (personel panele giriş yapmış olmalı) ve telefonun mağaza ağında olup olmadığı kontrol edilir. Sunucu sonucu cihaza iletir, cihaz da GİRİŞ gösterir. Cihaz çevrimdışıyken QR kapalıdır ("Telefonla giriş kapalı").
+
+<p align="center">
+  <img src="docs/vitrin/anim-qr.gif" alt="Telefonla QR ile giriş" width="720">
+</p>
+
+### İnternet yokken
+
+Bağlantı olmasa da kart okutulur: ekran yine GİRİŞ ve adı gösterir, okutma cihazın flaş belleğindeki kalıcı kuyruğa yazılır, alt şeritte "N kayıt bekliyor" yazar. Bağlantı gelince kayıtlar en eskiden başlayarak tek tek gönderilir, sunucu onayladıkça kuyruktan silinir. Elektrik kesilse de kuyruk kaybolmaz. Aynı kayıt yeniden gönderilse bile sunucu onu iki kez saymaz.
+
+<p align="center">
+  <img src="docs/vitrin/anim-cevrimdisi.gif" alt="İnternet yokken üç okutma kuyruğa yazılır, bağlantı gelince panele gider" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/vitrin/ozellikler.png" alt="Kart, QR ve çevrimdışı çalışma" width="820">
+</p>
+
+## Sistem
+
+<p align="center">
+  <img src="docs/vitrin/sistem.png" alt="Cihaz, flaş kuyruğu, TLS WebSocket, web paneli" width="820">
+</p>
+
+- **Anında sonuç:** Cihaz panelden gelen personel listesini tutar. Ad ve giriş/çıkış yönü sunucu cevabı beklenmeden ekranda görünür.
+- **Güvenli bağlantı:** Cihaz panele TLS üzerinden WebSocket ile bağlanır ve 8 haneli kodla eşleştirilir. Protokol [`docs/cihaz-api-sozlesmesi.md`](docs/cihaz-api-sozlesmesi.md) dosyasında.
+- **Kayıt yeri:** Kayıtlar web panelindeki personel takip modülüne gider (ayrı bir proje). Bu depoda yalnız cihaz yazılımı, kasa ve deneme için sahte sunucu var.
+- **Uzaktan teşhis:** Olay günlüğü (bağlantı kopması, kart okuyucu hatası, kuyruk onarımı) tutulur ve panele bildirilir.
+
+## Gerçek cihaz
+
+| | |
+|---|---|
+| ![Çalışırken önden](docs/vitrin/gercek-on.jpg) | ![Elde](docs/vitrin/gercek-elde.jpg) |
+| ![İç yerleşim: ekran kartı, PN532, ses modülü](docs/vitrin/gercek-ic.jpg) | ![Arka kapak: duvar askı delikleri](docs/vitrin/gercek-arka.jpg) |
+
+Çalışırken, elde, iç yerleşim (ekran kartı, PN532 kart okuyucu, ses modülü) ve duvara asma delikli arka kapak.
+
+### Kasa
 
 Kasa üç boyutlu yazıcıda basılır. Ön kasaya ekran kartı, kart okuyucu ve ses modülü vidalanır, arka kapak kapanır.
 
@@ -29,39 +84,14 @@ Kasa üç boyutlu yazıcıda basılır. Ön kasaya ekran kartı, kart okuyucu ve
 
 Baskı dosyaları (ön kasa 3MF, arka kapak ve tutucular STL), baskı ayarları ve vida listesi [`kasa/`](kasa/) klasöründe.
 
-## Gerçek cihaz
+## Kurulum ve yönetim ekranları
 
-<p align="center">
-  <img src="docs/vitrin/gercek-on.jpg" alt="Çalışırken önden" width="400">
-  <img src="docs/vitrin/gercek-elde.jpg" alt="Elde" width="400">
-  <br>
-  <img src="docs/vitrin/gercek-ic.jpg" alt="İç yerleşim: ekran kartı, PN532, ses modülü" width="400">
-  <img src="docs/vitrin/gercek-arka.jpg" alt="Arka kapak: duvar askı delikleri" width="400">
-  <br>
-  <sub>Çalışırken, elde, iç yerleşim (ekran kartı, PN532 kart okuyucu, ses modülü) ve duvara asma delikli arka kapak.</sub>
-</p>
-
-## Özellikler
-
-- **Kart ve QR:** PN532 ile NFC/RFID kart okuma; kartı olmayan personel için ekranda cihaza özel QR kodu.
-- **Anında sonuç:** Cihaz panelden gelen personel listesini tutar. Ad ve giriş/çıkış yönü sunucu cevabı beklenmeden ekranda görünür.
-- **Çevrimdışı çalışma:** Okutmalar flaş bellekte kalıcı bir kuyruğa yazılır. Elektrik kesilse de kaybolmaz, bağlantı gelince gönderilir. Sunucu aynı okutmayı iki kez saymaz.
-- **Panel bağlantısı:** TLS üzerinden WebSocket. Cihaz panele 8 haneli kodla eşleştirilir. Protokol [`docs/cihaz-api-sozlesmesi.md`](docs/cihaz-api-sozlesmesi.md) dosyasında.
-- **Dokunmatik kurulum:** WiFi ağı seçimi, ekran klavyesiyle şifre, sunucu adresi ve eşleştirme kodu.
-- **Yönetim menüsü:** Ekrana uzun basılıp PIN ile açılır. Parlaklık ve ses ayarı, WiFi değiştirme, yeniden başlatma, eşleşmeyi kaldırma.
-- **Kart tanımlama:** Panelden "kart ata" denince cihaz yeni kartı okutmayı bekler.
-- **Teşhis:** Olay günlüğü (bağlantı kopması, kart okuyucu hatası, kuyruk onarımı) tutulur ve panele bildirilir. Bağlantı ve sinyal durumu ekranda görünür.
-- **Ses:** Giriş, çıkış ve hata için ayrı sesler (I2S amfi ve hoparlör).
-- **Güncelleme:** Panelden tarayıcıyla USB üzerinden yükleme ([ESP Web Tools](https://esphome.github.io/esp-web-tools/)). Sürümler GitHub Releases'ta.
-
-## Arayüz
+Kurulum, WiFi seçimi ve panelle eşleştirme cihazın ekranından yapılır: ağ seçimi, ekran klavyesiyle şifre, sunucu adresi ve 8 haneli eşleştirme kodu. Yönetim menüsü ekrana uzun basılıp PIN ile açılır: parlaklık ve ses ayarı, WiFi değiştirme, yeniden başlatma, eşleşmeyi kaldırma. Panelden "kart ata" denince cihaz yeni kartı okutmayı bekler.
 
 Arayüz 480×272 ekran için tasarlandı (LVGL). Aşağıdaki görüntüler tasarım dosyalarından alınmıştır. Adlar ve adresler örnektir.
 
-| Kart okutma | Çevrimdışı |
+| Kurulum | Yönetim |
 |---|---|
-| ![Kart okutma akışı](docs/vitrin/akis-kart-okutma.gif) | ![Çevrimdışı akışı](docs/vitrin/akis-cevrimdisi.gif) |
-| **Kurulum** | **Yönetim** |
 | ![Kurulum akışı](docs/vitrin/akis-kurulum.gif) | ![Yönetim akışı](docs/vitrin/akis-yonetim.gif) |
 
 <details>
@@ -70,6 +100,8 @@ Arayüz 480×272 ekran için tasarlandı (LVGL). Aşağıdaki görüntüler tasa
 ![Cihaz ekranları](docs/vitrin/ekranlar.jpg)
 
 </details>
+
+Ses: giriş, çıkış ve hata için ayrı sesler (I2S amfi ve hoparlör). Güncelleme: panelden tarayıcıyla USB üzerinden yükleme ([ESP Web Tools](https://esphome.github.io/esp-web-tools/)); sürümler GitHub Releases'ta.
 
 ## Donanım
 
@@ -89,7 +121,7 @@ Saat NTP ve sunucudan alınır, saat modülü yoktur. Saat öğrenilmeden kart k
 - arduinoWebSockets 2.7.3 (yamalı kopyası `firmware/cihaz/lib/WebSockets`, değişiklikler `PATCHES.md`'de)
 - Sahte sunucu: Node.js 22, `ws`
 
-## Kurulum
+## Geliştirme ve kurulum
 
 Gereksinimler: [PlatformIO](https://platformio.org/) (VS Code eklentisi ya da `pio` komutu), Node.js 22.
 
